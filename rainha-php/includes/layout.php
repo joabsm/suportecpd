@@ -1,0 +1,101 @@
+<?php
+function nav_itens(): array {
+    return [
+        'Principal' => ['index' => ['house', 'Início'], 'orcamentos' => ['file-earmark-text', 'Orçamentos'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'vendas' => ['cart3', 'Vendas'], 'clientes' => ['people', 'Clientes'], 'produtos' => ['box-seam', 'Produtos'], 'scanner' => ['upc-scan', 'Scanner'], 'fornecedores' => ['truck', 'Fornecedores'], 'catalogo' => ['grid', 'Catálogo']],
+        'Financeiro' => ['despesas' => ['wallet2', 'Despesas'], 'fluxo' => ['cash-stack', 'Fluxo de caixa'], 'relatorios' => ['bar-chart-line', 'Relatórios']],
+        'Sistema' => ['mensagens' => ['chat-dots', 'Mensagens'], 'configuracoes' => ['gear', 'Configurações'], 'backup' => ['cloud-arrow-down', 'Backup'], 'atualizar' => ['arrow-repeat', 'Atualizações'], 'conta' => ['person-gear', 'Minha conta']],
+    ];
+}
+function nav_html(string $ativo): void {
+    foreach (nav_itens() as $secao => $itens) {
+        echo '<div class="nv-sec">' . e($secao) . '</div>';
+        foreach ($itens as $f => [$ico, $txt]) {
+            echo '<a class="nv" href="' . $f . '.php"' . ($f === $ativo ? ' aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span></a>';
+        }
+    }
+    echo '<button type="button" class="nv border-0 bg-transparent w-100" data-instalar hidden><i class="bi bi-phone" aria-hidden="true"></i><span>Instalar aplicativo</span></button>';
+    $v = is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '';
+    if ($v !== '') echo '<div class="small px-3 pt-2" style="color:var(--mut,#7a6670)">Versão ' . e($v) . '</div>';
+    echo '<form method="post" action="logout.php" class="mt-2">' . csrf_field() . '<button class="nv border-0 bg-transparent w-100"><i class="bi bi-box-arrow-right" aria-hidden="true"></i><span>Sair</span></button></form>';
+}
+function page_start(string $title, string $active): void {
+    $GLOBALS['ativo'] = $active;
+?><!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fdeeea">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rainha">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title><?= e($title) ?> · Rainha dos Personalizados</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="assets/style.css" rel="stylesheet">
+</head>
+<body>
+<header class="topbar d-lg-none">
+  <div class="brand"><i class="bi bi-gem" aria-hidden="true"></i><div><b>Rainha</b><small>DOS PERSONALIZADOS</small></div></div>
+  <button class="btn btn-icon" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-label="Abrir menu"><i class="bi bi-list fs-3" aria-hidden="true"></i></button>
+</header>
+<div class="shell">
+<aside class="side d-none d-lg-flex">
+  <div class="brand"><i class="bi bi-gem" aria-hidden="true"></i><div><b>Rainha</b><small>DOS PERSONALIZADOS</small></div></div>
+  <nav class="navv" aria-label="Menu principal"><?php nav_html($active); ?></nav>
+</aside>
+<main>
+<?php if (!empty($_SESSION['flash'])): [$m, $t] = $_SESSION['flash']; unset($_SESSION['flash']); ?>
+  <div class="alert alert-<?= e($t) ?> alert-dismissible" role="alert"><?= e($m) ?><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button></div>
+<?php endif;
+}
+function page_end(): void {
+    $a = $GLOBALS['ativo'] ?? '';
+    $atalhos = ['index' => ['house', 'Início'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'vendas' => ['cart3', 'Vendas'], 'scanner' => ['upc-scan', 'Scanner'], 'clientes' => ['people', 'Clientes']];
+?>
+</main>
+</div>
+<nav class="bottombar d-lg-none" aria-label="Atalhos">
+  <?php foreach ($atalhos as $f => [$ico, $txt]): ?>
+    <a class="bb" href="<?= $f ?>.php"<?= $f === $a ? ' aria-current="page"' : '' ?>><i class="bi bi-<?= $ico ?>" aria-hidden="true"></i><span><?= $txt ?></span></a>
+  <?php endforeach; ?>
+  <button class="bb" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-label="Abrir menu completo"><i class="bi bi-grid" aria-hidden="true"></i><span>Menu</span></button>
+</nav>
+<div class="offcanvas offcanvas-end" tabindex="-1" id="menuM" aria-labelledby="menuMT">
+  <div class="offcanvas-header"><h2 class="offcanvas-title fs-5" id="menuMT">Menu</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Fechar"></button></div>
+  <div class="offcanvas-body pt-0"><nav class="navv" aria-label="Menu completo"><?php nav_html($a); ?></nav></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/pwa.js"></script>
+</body>
+</html>
+<?php }
+function delete_modal(string $titulo): void { ?>
+<div class="modal fade" id="mDel" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered">
+  <form method="post" class="modal-content">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="excluir"><input type="hidden" name="id" value="">
+    <div class="modal-header"><h2 class="modal-title fs-5"><?= e($titulo) ?></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body">Esta ação não pode ser desfeita.</div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-danger">Excluir</button></div>
+  </form>
+</div></div>
+<?php }
+function modal_head(string $id, string $novo, string $editar, string $acao = 'salvar'): void { ?>
+<div class="modal fade" id="<?= $id ?>" tabindex="-1" aria-hidden="true" data-new-title="<?= e($novo) ?>" data-edit-title="<?= e($editar) ?>"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+  <form method="post" class="modal-content" enctype="multipart/form-data">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="<?= e($acao) ?>"><input type="hidden" name="id" value="">
+    <div class="modal-header"><h2 class="modal-title fs-5"><?= e($novo) ?></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body">
+<?php }
+function modal_foot(string $btn = 'Salvar'): void { ?>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary"><?= e($btn) ?></button></div>
+  </form>
+</div></div>
+<?php }

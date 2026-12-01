@@ -1,0 +1,13 @@
+# Renomeie este arquivo para .htaccess (com o ponto na frente) na pasta do sistema.
+Options -Indexes
+
+# Pastas internas: ninguém acessa pelo navegador
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule ^(includes|backups|dist|\.git)(/|$) - [F,L]
+</IfModule>
+
+# Arquivos que não devem ser baixados
+<FilesMatch "(\.(sql|md|sig|log|zip|bak|novo)$|^(ARQUIVOS\.json|VERSION|chave_privada\.txt|empacotar\.php)$)">
+  Require all denied
+</FilesMatch>

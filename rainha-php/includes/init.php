@@ -1,0 +1,46 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') {
+    ini_set('session.use_strict_mode', '1');
+    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
+    session_start();
+}
+date_default_timezone_set('America/Fortaleza');
+$cfg = require __DIR__ . '/../config.php';
+try {
+    $pdo = new PDO("mysql:host={$cfg['host']};dbname={$cfg['db']};charset=utf8mb4", $cfg['user'], $cfg['pass'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+} catch (PDOException $x) {
+    http_response_code(500);
+    exit('Não foi possível conectar ao banco de dados. Verifique o config.php.');
+}
+const FORMAS = ['Pix', 'Dinheiro', 'Cartão', 'Transferência'];
+function e($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+function brl($v): string { return 'R$ ' . number_format((float)$v, 2, ',', '.'); }
+function dt(?string $d): string { return $d ? date('d/m/Y', strtotime($d)) : '—'; }
+function post(string $k): string { return trim((string)($_POST[$k] ?? '')); }
+function flash(string $msg, string $type = 'success'): void { $_SESSION['flash'] = [$msg, $type]; }
+function go(string $url): void { header("Location: $url"); exit; }
+function js(array $row): string { return e(json_encode($row, JSON_UNESCAPED_UNICODE)); }
+function csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(16)); }
+function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf() . '">'; }
+function dias_aniv(string $nasc): int {
+    $hoje = new DateTime('today');
+    $b = new DateTime($hoje->format('Y') . '-' . (new DateTime($nasc))->format('m-d'));
+    if ($b < $hoje) $b->modify('+1 year');
+    return (int)$hoje->diff($b)->days;
+}
+
+// Proteção contra envio forjado de formulários
+if (PHP_SAPI !== 'cli' && $_SERVER['REQUEST_METHOD'] === 'POST' && !hash_equals(csrf(), (string)($_POST['csrf'] ?? ''))) {
+    http_response_code(419);
+    exit('Sessão expirada. Volte à página anterior, recarregue e tente de novo.');
+}
+// Login obrigatório (as páginas públicas definem PUBLICA antes de carregar este arquivo)
+if (!defined('PUBLICA')) {
+    if (empty($_SESSION['user'])) go('login.php');
+    if (time() - ($_SESSION['t'] ?? 0) > 7200) { unset($_SESSION['user']); go('login.php'); } // 2h sem uso
+    $_SESSION['t'] = time();
+}

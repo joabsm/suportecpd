@@ -1,0 +1,9 @@
+# Renomeie este arquivo para .gitignore (com o ponto na frente) na pasta do sistema.
+config.php
+chave_privada.txt
+dist/
+backups/
+uploads/
+*.zip
+*.novo
+*.restaurando

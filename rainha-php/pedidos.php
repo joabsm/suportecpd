@@ -1,0 +1,509 @@
+<?php
+require __DIR__ . '/includes/init.php';
+require __DIR__ . '/includes/layout.php';
+
+require __DIR__ . '/includes/arte.php';
+require __DIR__ . '/includes/whats.php';
+
+const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
+
+function pago_do_pedido(PDO $pdo, int $id): float {
+    $s = $pdo->prepare('SELECT COALESCE(SUM(valor),0) FROM pedido_pagamentos WHERE pedido_id=?');
+    $s->execute([$id]);
+    return (float)$s->fetchColumn();
+}
+
+// Itens do pedido: a lista nova (pedido_itens) ou, em pedidos antigos, o produto único guardado no próprio pedido
+function itens_do_pedido(PDO $pdo, array $o): array {
+    $s = $pdo->prepare('SELECT produto_id, descricao, quantidade, valor_unit FROM pedido_itens WHERE pedido_id=? ORDER BY id');
+    $s->execute([$o['id']]);
+    if ($it = $s->fetchAll()) return $it;
+    if ($o['produto_id']) {
+        $p = $pdo->prepare('SELECT nome FROM produtos WHERE id=?'); $p->execute([$o['produto_id']]);
+        if ($nome = $p->fetchColumn()) { $q = max(1, (int)$o['quantidade']); return [['produto_id' => $o['produto_id'], 'descricao' => $nome, 'quantidade' => $q, 'valor_unit' => $o['valor'] / $q]]; }
+    }
+    return [];
+}
+
+// Lê as linhas de produtos do formulário (p[] = produto, d[] = descrição, q[] = quantidade, v[] = valor unitário)
+function pedido_itens_post(PDO $pdo): array {
+    $ps = (array)($_POST['p'] ?? []); $ds = (array)($_POST['d'] ?? []); $qs = (array)($_POST['q'] ?? []); $vs = (array)($_POST['v'] ?? []);
+    $nomes = $pdo->query('SELECT id, nome FROM produtos')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $out = [];
+    foreach ($ds as $i => $d) {
+        $d = trim((string)$d); $p = (int)($ps[$i] ?? 0); $q = (int)($qs[$i] ?? 0);
+        if ($p && !isset($nomes[$p])) $p = 0;
+        if ($d === '' && $p) $d = $nomes[$p];
+        if ($d === '' || $q < 1) continue;
+        $out[] = ['produto_id' => $p ?: null, 'descricao' => mb_substr($d, 0, 200), 'quantidade' => $q, 'valor_unit' => max(0, (float)($vs[$i] ?? 0))];
+    }
+    return $out;
+}
+
+// Entregar = gera a venda e baixa o estoque de TODOS os produtos do pedido (dentro de uma transação aberta pelo chamador)
+function entregar(PDO $pdo, array $o): string {
+    $it = itens_do_pedido($pdo, $o);
+    // 1) confere o estoque de todos os produtos antes de baixar qualquer um
+    $precisa = [];
+    foreach ($it as $i) if ($i['produto_id']) $precisa[$i['produto_id']] = ($precisa[$i['produto_id']] ?? 0) + (int)$i['quantidade'];
+    $custo = [];
+    $sel = $pdo->prepare('SELECT nome, estoque, valor_custo FROM produtos WHERE id=? FOR UPDATE');
+    foreach ($precisa as $pid => $n) {
+        $sel->execute([$pid]);
+        if (!($p = $sel->fetch())) { unset($precisa[$pid]); continue; }   // produto apagado: vira item avulso
+        if ($n > $p['estoque']) throw new RuntimeException("Estoque insuficiente de {$p['nome']} (restam {$p['estoque']}, o pedido precisa de $n). Ajuste o estoque antes de entregar.");
+        $custo[$pid] = (float)$p['valor_custo'];
+    }
+    // 2) baixa o estoque
+    $upd = $pdo->prepare('UPDATE produtos SET estoque = estoque - ? WHERE id=?');
+    foreach ($precisa as $pid => $n) $upd->execute([$n, $pid]);
+    // 3) linhas da venda (valores ajustados para somar exatamente o valor do pedido, que pode ter desconto)
+    if (!$it) {
+        $desc = trim((string)$o['descricao']) ?: 'personalizado';
+        $it = [['produto_id' => null, 'descricao' => 'Pedido #' . $o['id'] . ' – ' . mb_substr($desc, 0, 60), 'quantidade' => 1, 'valor_unit' => $o['valor']]];
+    }
+    $soma = 0; $qtdTotal = 0;
+    foreach ($it as $i) { $soma += $i['quantidade'] * $i['valor_unit']; $qtdTotal += $i['quantidade']; }
+    $linhas = []; $receita = 0;
+    foreach ($it as $i) {
+        $pid = isset($custo[$i['produto_id']]) ? (int)$i['produto_id'] : null;
+        $unit = $soma > 0 ? $i['valor_unit'] * $o['valor'] / $soma : ($qtdTotal > 0 ? $o['valor'] / $qtdTotal : 0);
+        $linhas[] = [$pid, $i['descricao'], (int)$i['quantidade'], $unit, $pid ? $custo[$pid] : 0.0];
+        $receita += $i['quantidade'] * $unit;
+    }
+    // custo adicional (insumos, arte…) dividido entre as linhas conforme a receita de cada uma
+    $extra = (float)$o['custo_extra'];
+    foreach ($linhas as &$l) {
+        $parte = $receita > 0 ? $l[2] * $l[3] / $receita : 1 / count($linhas);
+        $l[4] += $l[2] > 0 ? $extra * $parte / $l[2] : 0;
+    }
+    unset($l);
+    $custoTotal = 0;
+    foreach ($linhas as $l) $custoTotal += $l[2] * $l[4];
+    $f = $pdo->prepare('SELECT DISTINCT forma FROM pedido_pagamentos WHERE pedido_id=?');
+    $f->execute([$o['id']]);
+    $formas = $f->fetchAll(PDO::FETCH_COLUMN);
+    $forma = count($formas) > 1 ? 'Misto' : ($formas[0] ?? 'A receber');
+    $pdo->prepare('INSERT INTO vendas (cliente_id, data_venda, forma_pagamento, total, custo_total) VALUES (?,?,?,?,?)')
+        ->execute([$o['cliente_id'], date('Y-m-d'), $forma, $o['valor'], round($custoTotal, 2)]);
+    $vid = (int)$pdo->lastInsertId();
+    $ins = $pdo->prepare('INSERT INTO venda_itens (venda_id, produto_id, produto_nome, quantidade, valor_unit, custo_unit) VALUES (?,?,?,?,?,?)');
+    foreach ($linhas as [$pid, $nomeI, $q, $unit, $cu]) $ins->execute([$vid, $pid, $nomeI, $q, round($unit, 2), round($cu, 2)]);
+    $pdo->prepare('UPDATE pedidos SET venda_id=? WHERE id=?')->execute([$vid, $o['id']]);
+    $saldo = round($o['valor'] - pago_do_pedido($pdo, (int)$o['id']), 2);
+    return 'Pedido entregue e venda registrada (' . brl($o['valor']) . ').' . ($saldo > 0 ? ' Atenção: ainda há saldo a receber de ' . brl($saldo) . '.' : '');
+}
+function desfazer_entrega(PDO $pdo, array $o): string {
+    if ($o['venda_id']) {
+        $pdo->prepare('UPDATE produtos p JOIN venda_itens i ON i.produto_id = p.id SET p.estoque = p.estoque + i.quantidade WHERE i.venda_id=?')->execute([$o['venda_id']]);
+        $pdo->prepare('DELETE FROM vendas WHERE id=?')->execute([$o['venda_id']]);
+    }
+    return 'Entrega desfeita: a venda foi removida e o estoque devolvido.';
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $id = (int)post('id');
+    $a = post('acao');
+    if ($a === 'salvar') {
+        $nome = post('cliente_nome');
+        if ($nome === '') { flash('Informe o cliente.', 'danger'); go('pedidos.php'); }
+        if ($id) {
+            $st = $pdo->prepare('SELECT status FROM pedidos WHERE id=?'); $st->execute([$id]);
+            if ($st->fetchColumn() === 'Entregue') { flash('Pedido entregue não pode ser editado. Volte o status para alterar.', 'danger'); go('pedidos.php'); }
+        }
+        $itens = pedido_itens_post($pdo);              // produtos do pedido (opcional)
+        $precisa = [];
+        foreach ($itens as $i) if ($i['produto_id']) $precisa[$i['produto_id']] = ($precisa[$i['produto_id']] ?? 0) + $i['quantidade'];
+        if ($precisa) {
+            $q = $pdo->prepare('SELECT nome, estoque FROM produtos WHERE id=?');
+            foreach ($precisa as $pid => $n) {
+                $q->execute([$pid]); $p = $q->fetch();
+                if ($p && $n > $p['estoque']) { flash("Estoque insuficiente de {$p['nome']} (disponível: {$p['estoque']}).", 'danger'); go('pedidos.php'); }
+            }
+        }
+        $valor = max(0, (float)post('valor'));
+        $sinal = max(0, (float)post('sinal'));
+        if (!$id && round($sinal * 100) > round($valor * 100)) { flash('O sinal não pode ser maior que o valor do pedido.', 'danger'); go('pedidos.php'); }
+        $c = $pdo->prepare('SELECT id FROM clientes WHERE nome=? LIMIT 1');
+        $c->execute([$nome]);
+        // Arte (imagem) opcional
+        $antigo = null;
+        if ($id) { $q = $pdo->prepare('SELECT arte_arquivo FROM pedidos WHERE id=?'); $q->execute([$id]); $antigo = $q->fetchColumn() ?: null; }
+        $atual = $antigo; $novaArte = null;
+        $arteStatus = in_array(post('arte_status'), ARTE_STATUS, true) ? post('arte_status') : 'Sem arte';
+        try {
+            if (!empty($_FILES['arte']['name'])) { $novaArte = arte_salvar($_FILES['arte']); $atual = $novaArte; }
+            elseif ($antigo && post('arte_remover') === '1') $atual = null;
+        } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('pedidos.php'); }
+        if (!$atual) $arteStatus = 'Sem arte';
+        elseif ($novaArte && $arteStatus === 'Sem arte') $arteStatus = 'Enviada';
+        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, max(0, (float)post('custo_extra')), $atual, $arteStatus];
+        $pdo->beginTransaction();
+        try {
+            if ($id) {
+                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, custo_extra=?, arte_arquivo=?, arte_status=? WHERE id=?')->execute([...$v, $id]);
+                $pdo->prepare('DELETE FROM pedido_itens WHERE pedido_id=?')->execute([$id]);
+                $pedidoId = $id;
+            } else {
+                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, custo_extra, arte_arquivo, arte_status) VALUES (?,?,?,?,?,?,?,?,?,?)')->execute($v);
+                $pedidoId = (int)$pdo->lastInsertId();
+                if ($sinal > 0) {
+                    $forma = in_array(post('forma_sinal'), FORMAS, true) ? post('forma_sinal') : 'Pix';
+                    $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$pedidoId, $sinal, $forma, date('Y-m-d')]);
+                }
+            }
+            $ins = $pdo->prepare('INSERT INTO pedido_itens (pedido_id, produto_id, descricao, quantidade, valor_unit) VALUES (?,?,?,?,?)');
+            foreach ($itens as $i) $ins->execute([$pedidoId, $i['produto_id'], $i['descricao'], $i['quantidade'], $i['valor_unit']]);
+            $pdo->commit();
+        } catch (Throwable $x) {
+            $pdo->rollBack();
+            if ($novaArte) arte_apagar($novaArte);
+            flash('Não foi possível salvar o pedido.', 'danger'); go('pedidos.php');
+        }
+        if ($antigo && $antigo !== $atual) arte_apagar($antigo);
+        flash('Pedido salvo.');
+    } elseif ($a === 'pagar') {
+        $o = $pdo->prepare('SELECT valor FROM pedidos WHERE id=?'); $o->execute([$id]);
+        $o = $o->fetch();
+        $v = (float)post('valor');
+        $saldo = $o ? round($o['valor'] - pago_do_pedido($pdo, $id), 2) : 0;
+        if (!$o || $v <= 0) flash('Informe um valor válido.', 'danger');
+        elseif (round($v * 100) > round($saldo * 100)) flash('O valor é maior que o saldo a receber (' . brl($saldo) . ').', 'danger');
+        else {
+            $forma = in_array(post('forma'), FORMAS, true) ? post('forma') : 'Pix';
+            $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$id, $v, $forma, post('data') ?: date('Y-m-d')]);
+            flash('Pagamento de ' . brl($v) . ' registrado.');
+        }
+    } elseif ($a === 'status' && in_array(post('status'), STATUS, true)) {
+        $novo = post('status');
+        $pdo->beginTransaction();
+        try {
+            $s = $pdo->prepare('SELECT * FROM pedidos WHERE id=? FOR UPDATE');
+            $s->execute([$id]);
+            if (!($o = $s->fetch())) throw new RuntimeException('Pedido não encontrado.');
+            $msg = 'Status atualizado.';
+            if ($o['status'] !== $novo) {
+                if ($novo === 'Entregue') $msg = entregar($pdo, $o);
+                elseif ($o['status'] === 'Entregue') $msg = desfazer_entrega($pdo, $o);
+                $pdo->prepare('UPDATE pedidos SET status=? WHERE id=?')->execute([$novo, $id]);
+            }
+            $pdo->commit();
+            flash($msg);
+        } catch (RuntimeException $x) {
+            $pdo->rollBack(); flash($x->getMessage(), 'danger');
+        } catch (Throwable $x) {
+            $pdo->rollBack(); flash('Não foi possível atualizar o status.', 'danger');
+        }
+    } elseif ($a === 'arte_status' && in_array(post('arte_status'), ['Enviada', 'Aprovada'], true)) {
+        $pdo->prepare('UPDATE pedidos SET arte_status=? WHERE id=? AND arte_arquivo IS NOT NULL')->execute([post('arte_status'), $id]);
+        flash('Status da arte atualizado.');
+    } elseif ($a === 'excluir_pagamento') {
+        $pdo->prepare('DELETE FROM pedido_pagamentos WHERE id=?')->execute([$id]);
+        flash('Pagamento excluído.');
+    } elseif ($a === 'excluir') {
+        $q = $pdo->prepare('SELECT arte_arquivo FROM pedidos WHERE id=?'); $q->execute([$id]);
+        arte_apagar($q->fetchColumn() ?: null);
+        $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
+        flash('Pedido excluído.');
+    }
+    go('pedidos.php');
+}
+$pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, c.telefone,
+    COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
+    FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
+$produtos = $pdo->query('SELECT id, nome, estoque, valor_venda FROM produtos ORDER BY nome')->fetchAll();
+$clientes = $pdo->query('SELECT nome FROM clientes ORDER BY nome')->fetchAll(PDO::FETCH_COLUMN);
+
+$itensPorPedido = [];
+foreach ($pdo->query('SELECT pedido_id, produto_id, descricao, quantidade, valor_unit FROM pedido_itens ORDER BY id') as $i)
+    $itensPorPedido[$i['pedido_id']][] = ['produto_id' => $i['produto_id'] ? (int)$i['produto_id'] : null, 'descricao' => $i['descricao'], 'quantidade' => (int)$i['quantidade'], 'valor_unit' => $i['valor_unit']];
+foreach ($pedidos as $o)   // pedidos antigos: um único produto guardado direto no pedido
+    if (empty($itensPorPedido[$o['id']]) && $o['produto_id'] && $o['produto'])
+        $itensPorPedido[$o['id']] = [['produto_id' => (int)$o['produto_id'], 'descricao' => $o['produto'], 'quantidade' => (int)$o['quantidade'], 'valor_unit' => $o['quantidade'] > 0 ? round($o['valor'] / $o['quantidade'], 2) : 0]];
+$modelos = msg_modelos($pdo);
+$cfgw = config_wa($pdo);
+$pags = [];
+foreach ($pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id') as $g)
+    $pags[$g['pedido_id']][] = ['id' => (int)$g['id'], 'valor' => $g['valor'], 'forma' => $g['forma'], 'data' => $g['data_pagamento']];
+
+page_start('Pedidos', 'pedidos');
+?>
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <h1 class="mb-0">Pedidos</h1>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-outline-secondary" id="btnBancada" type="button" aria-pressed="false" title="Mantém a tela ligada e atualiza os pedidos a cada minuto"><i class="bi bi-display" aria-hidden="true"></i> <span>Modo bancada</span></button>
+    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#mPed"><i class="bi bi-plus-lg" aria-hidden="true"></i> Novo pedido</button>
+  </div>
+</div>
+<div class="board">
+<?php foreach (STATUS as $st): $col = array_filter($pedidos, fn($o) => $o['status'] === $st); ?>
+  <section><h2 class="fs-6 fw-bold d-flex justify-content-between"><?= $st ?> <span class="badge text-bg-light"><?= count($col) ?></span></h2>
+  <?php foreach ($col as $o):
+      $saldo = round($o['valor'] - $o['pago'], 2); ?>
+    <article class="cardx">
+      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small>
+      <?php $its = $itensPorPedido[$o['id']] ?? []; if ($its): ?><div class="d-flex flex-wrap gap-1 mb-1">
+        <?php foreach ($its as $i): ?><span class="badge text-bg-light text-wrap text-start"<?= $i['produto_id'] ? ' title="Sai do estoque quando o pedido for entregue"' : '' ?>><?= $i['produto_id'] ? '<i class="bi bi-box-seam" aria-hidden="true"></i> ' : '' ?><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><?php endforeach; ?></div><?php endif; ?>
+      <p class="mb-1" style="white-space:pre-wrap"><?= e($o['descricao']) ?></p>
+      <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
+        <div class="d-flex align-items-center flex-wrap gap-2 my-2">
+          <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="Arte de <?= e($o['cliente_nome']) ?>" aria-label="Ver arte de <?= e($o['cliente_nome']) ?>"><img class="arte-thumb" src="<?= e($src) ?>" alt="Miniatura da arte" loading="lazy"></button>
+          <span class="badge <?= $o['arte_status'] === 'Aprovada' ? 'text-bg-success' : 'text-bg-warning' ?>"><?= $o['arte_status'] === 'Aprovada' ? 'Arte aprovada' : 'Arte enviada' ?></span>
+          <?php if ($o['arte_status'] === 'Enviada'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn btn-sm btn-outline-primary">Aprovar arte</button></form><?php endif; ?>
+        </div>
+      <?php endif; ?>
+      <small class="text-secondary d-block">Entrega: <?= dt($o['data_entrega']) ?> · <?= brl($o['valor']) ?></small>
+      <?php if ($o['valor'] > 0): ?>
+        <small class="d-block mt-1">
+          <?php if ($saldo <= 0): ?><span class="badge text-bg-success">Pago</span>
+          <?php else: ?><span class="badge <?= $o['pago'] > 0 ? 'text-bg-warning' : 'text-bg-secondary' ?>"><?= $o['pago'] > 0 ? 'Parcial' : 'Sem pagamento' ?></span>
+            Pago <?= brl($o['pago']) ?> · <b>Saldo <?= brl($saldo) ?></b><?php endif; ?>
+        </small>
+      <?php endif; ?>
+      <div class="mt-2">
+        <form method="post" class="mb-1"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= $o['id'] ?>">
+          <select class="form-select form-select-sm w-100" name="status" aria-label="Status do pedido de <?= e($o['cliente_nome']) ?>" onchange="this.form.submit()">
+            <?php foreach (STATUS as $x): ?><option<?= $x === $o['status'] ? ' selected' : '' ?>><?= $x ?></option><?php endforeach; ?>
+          </select></form>
+        <span class="d-flex flex-wrap justify-content-end">
+          <?php $vars = ['nome' => explode(' ', trim($o['cliente_nome']))[0], 'pedido' => $o['id'], 'itens' => mb_substr($its ? implode(', ', array_map(fn($i) => $i['quantidade'] . '× ' . $i['descricao'], $its)) : trim((string)preg_replace('/\s+/', ' ', (string)$o['descricao'])), 0, 200) ?: 'seu pedido',
+              'valor' => brl($o['valor']), 'saldo' => brl($saldo), 'entrega' => $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar', 'loja' => $cfgw['loja'], 'pix' => $cfgw['pix']]; ?>
+          <div class="dropdown d-inline-block">
+            <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i></button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <?php foreach (['confirmacao', 'arte', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
+                <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
+              <?php endforeach; ?>
+            </ul>
+          </div>
+          <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? []]) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
+          <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
+        </span>
+      </div>
+    </article>
+  <?php endforeach; if (!$col) echo '<p class="text-secondary">Vazio</p>'; ?>
+  </section>
+<?php endforeach; ?>
+</div>
+
+<datalist id="cls"><?php foreach ($clientes as $n): ?><option value="<?= e($n) ?>"><?php endforeach; ?></datalist>
+<?php modal_head('mPed', 'Novo pedido', 'Editar pedido'); ?>
+  <div class="mb-3"><label class="form-label" for="oCli">Cliente</label><input class="form-control" id="oCli" name="cliente_nome" list="cls" required></div>
+  <h3 class="fs-6 fw-bold">Produtos do pedido <span class="text-secondary fw-normal">(opcional)</span></h3>
+  <p class="form-text mt-0">Os produtos do estoque escolhidos aqui saem do estoque quando o pedido for entregue.</p>
+  <div id="pedRows"></div>
+  <button type="button" class="btn btn-outline-primary btn-sm mb-3" id="addPedItem"><i class="bi bi-plus-lg" aria-hidden="true"></i> Adicionar produto</button>
+  <div class="mb-3"><label class="form-label" for="oDesc">O que será personalizado (nome, cor, tema…)</label><textarea class="form-control" id="oDesc" name="descricao" rows="3"></textarea></div>
+  <div class="mb-3"><label class="form-label" for="oArte">Arte / foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
+    <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
+    <div class="form-text" id="arteAtual" hidden>Este pedido já tem uma arte. Enviar outra substitui a atual.
+      <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
+  <div class="mb-3"><label class="form-label" for="oArteSt">Status da arte</label>
+    <select class="form-select" id="oArteSt" name="arte_status"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select></div>
+  <div class="row g-3 mb-3">
+    <div class="col-6"><label class="form-label" for="oEnt">Data de entrega</label><input class="form-control" id="oEnt" name="data_entrega" type="date"></div>
+    <div class="col-6"><label class="form-label" for="pValor">Valor (R$)</label><input class="form-control" id="pValor" name="valor" type="number" min="0" step="0.01" value="0"></div>
+  </div>
+  <div class="mb-3"><label class="form-label" for="oCusto">Custo adicional (insumos, arte…) <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="oCusto" name="custo_extra" type="number" min="0" step="0.01" value="0" aria-describedby="hCusto"><div class="form-text" id="hCusto">Entra no cálculo do lucro quando o pedido for entregue.</div></div>
+  <div class="row g-3" id="grpSinal">
+    <div class="col-6"><label class="form-label" for="oSinal">Sinal / entrada (R$)</label><input class="form-control" id="oSinal" name="sinal" type="number" min="0" step="0.01" value="0"></div>
+    <div class="col-6"><label class="form-label" for="oFormaS">Forma do sinal</label><select class="form-select" id="oFormaS" name="forma_sinal"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
+  </div>
+<?php modal_foot(); modal_head('mPag', 'Receber pagamento', 'Receber pagamento', 'pagar'); ?>
+  <div class="mb-3"><label class="form-label" for="gValor">Valor recebido (R$)</label><input class="form-control" id="gValor" name="valor" type="number" min="0.01" step="0.01" required></div>
+  <div class="row g-3">
+    <div class="col-6"><label class="form-label" for="gForma">Forma</label><select class="form-select" id="gForma" name="forma"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
+    <div class="col-6"><label class="form-label" for="gData">Data</label><input class="form-control" id="gData" name="data" type="date" value="<?= date('Y-m-d') ?>"></div>
+  </div>
+<?php modal_foot('Registrar pagamento'); delete_modal('Excluir pedido?'); ?>
+<div class="modal fade" id="mPags" tabindex="-1" aria-labelledby="mPagsT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mPagsT">Pagamentos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body" id="pagsLista"></div>
+</div></div></div>
+<div class="modal fade" id="mArte" tabindex="-1" aria-labelledby="mArteT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mArteT">Arte</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body">
+    <div id="arteImgBox" class="text-center"><img id="arteGrande" class="img-fluid" alt="Arte do pedido"></div>
+    <div id="arte3dBox" hidden>
+      <div id="cena3d" class="rounded-3 overflow-hidden" style="height:min(55vh,420px);background:#fdeeea" role="img" aria-label="Mockup em 3D da arte. Arraste para girar."></div>
+      <div class="row g-2 mt-2">
+        <div class="col-12 col-sm-6"><label class="form-label small mb-0" for="mkModelo">Modelo</label>
+          <select class="form-select" id="mkModelo"><option value="caneca">Caneca (325 ml)</option><option value="copo">Copo long drink</option><option value="garrafa">Garrafa squeeze</option><option value="termico">Copo térmico com alça</option></select></div>
+        <div class="col-6 col-sm-3"><label class="form-label small mb-0" for="mkCor">Cor do produto</label><input class="form-control form-control-color w-100" type="color" id="mkCor" value="#ffffff"></div>
+        <div class="col-6 col-sm-3"><label class="form-label small mb-0" for="mkCob">Estampa: <span id="mkCobV"></span></label><input class="form-range" type="range" id="mkCob" min="40" max="100" step="5"></div>
+        <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="mkAuto" checked><label class="form-check-label" for="mkAuto">Girar sozinho</label></div></div>
+      </div>
+      <div class="form-text" id="mkInfo" role="status"></div>
+    </div>
+  </div>
+  <div class="modal-footer flex-wrap">
+    <button type="button" class="btn btn-primary" id="btn3d"><i class="bi bi-badge-3d" aria-hidden="true"></i> <span>Ver em 3D</span></button>
+    <button type="button" class="btn btn-outline-success" id="btnMock" hidden><i class="bi bi-share" aria-hidden="true"></i> Compartilhar mockup</button>
+    <a class="btn btn-outline-primary" id="arteBaixar" href="#"><i class="bi bi-download" aria-hidden="true"></i> Baixar imagem</a>
+  </div>
+</div></div></div>
+<script>
+// Produtos do pedido: cada linha é um produto do estoque (sai do estoque na entrega) ou um item avulso
+const PROD = <?= json_encode($produtos, JSON_UNESCAPED_UNICODE) ?>;
+const pRows = document.getElementById('pedRows'), pv = document.getElementById('pValor');
+let auto = true;   // enquanto o valor não for editado à mão, ele acompanha a soma dos itens
+function somarItens() {
+  let s = 0;
+  pRows.querySelectorAll('.item').forEach(r => { s += (+r.querySelector('[name="q[]"]').value || 0) * (+r.querySelector('[name="v[]"]').value || 0); });
+  return s;
+}
+function recalcular() { if (auto && pRows.children.length) pv.value = somarItens().toFixed(2); }
+function addItem(d = {}) {
+  const el = document.createElement('div'); el.className = 'row g-2 border rounded-3 p-2 mb-2 mx-0 item';
+  el.innerHTML = '<div class="col-12"><select class="form-select" name="p[]" aria-label="Produto do estoque"><option value="">Item avulso (não sai do estoque)</option></select><div class="form-text est"></div></div>' +
+    '<div class="col-12"><input class="form-control" name="d[]" placeholder="Descrição do item" aria-label="Descrição do item" maxlength="200"></div>' +
+    '<div class="col-5"><input class="form-control" name="q[]" type="number" min="1" value="1" aria-label="Quantidade"></div>' +
+    '<div class="col-5"><input class="form-control" name="v[]" type="number" min="0" step="0.01" placeholder="Valor unit." aria-label="Valor unitário"></div>' +
+    '<div class="col-2 d-flex justify-content-end"><button type="button" class="btn btn-icon" aria-label="Remover item"><i class="bi bi-trash" aria-hidden="true"></i></button></div>';
+  const sel = el.querySelector('select'), est = el.querySelector('.est');
+  PROD.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.nome + ' — ' + fmt(p.valor_venda) + ' (' + p.estoque + ' em estoque)'; sel.append(o); });
+  const dica = () => { const p = PROD.find(x => x.id == sel.value); est.textContent = p ? 'Em estoque agora: ' + p.estoque : ''; };
+  sel.value = d.produto_id ?? '';
+  el.querySelector('[name="d[]"]').value = d.descricao ?? '';
+  el.querySelector('[name="q[]"]').value = d.quantidade ?? 1;
+  el.querySelector('[name="v[]"]').value = d.valor_unit ?? '';
+  sel.onchange = () => {
+    const p = PROD.find(x => x.id == sel.value);
+    if (p) { el.querySelector('[name="d[]"]').value = p.nome; el.querySelector('[name="v[]"]').value = p.valor_venda; }
+    dica(); recalcular();
+  };
+  el.querySelector('button').onclick = () => { el.remove(); recalcular(); };
+  el.oninput = recalcular;
+  pRows.appendChild(el); dica();
+}
+function montarItens(itens) { pRows.innerHTML = ''; (itens || []).forEach(addItem); recalcular(); }
+document.getElementById('addPedItem').onclick = () => { addItem(); recalcular(); };
+pv.oninput = () => { auto = false; };
+const CSRF = '<?= csrf() ?>';
+document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
+  document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
+  document.getElementById('mArteT').textContent = ev.relatedTarget.dataset.titulo;
+  document.getElementById('arteBaixar').href = ev.relatedTarget.dataset.src + '&baixar=1';
+});
+const fmt = v => Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
+  const d = JSON.parse(ev.relatedTarget.dataset.json), box = document.getElementById('pagsLista');
+  document.getElementById('mPagsT').textContent = 'Pagamentos de ' + d.cliente;
+  box.innerHTML = '';
+  d.pags.forEach(p => {
+    const row = document.createElement('div'); row.className = 'li';
+    const info = document.createElement('span');
+    info.textContent = p.data.split('-').reverse().join('/') + ' · ' + p.forma + ' · ' + fmt(p.valor);
+    const f = document.createElement('form'); f.method = 'post';
+    f.innerHTML = '<input type="hidden" name="csrf" value="' + CSRF + '"><input type="hidden" name="acao" value="excluir_pagamento"><input type="hidden" name="id" value="' + p.id + '"><button class="btn btn-icon" aria-label="Excluir este pagamento"><i class="bi bi-trash" aria-hidden="true"></i></button>';
+    f.onsubmit = () => confirm('Excluir este pagamento?');
+    row.append(info, f); box.append(row);
+  });
+});
+document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
+  const editando = !!(ev.relatedTarget && ev.relatedTarget.dataset.json);
+  auto = !editando;
+  document.getElementById('grpSinal').hidden = editando; // sinal só na criação; depois use "Receber pagamento"
+  const dj = editando ? JSON.parse(ev.relatedTarget.dataset.json) : {};
+  document.getElementById('arteAtual').hidden = !dj.arte_arquivo;
+  setTimeout(() => montarItens(dj.itens));   // depois do preenchimento padrão dos campos
+});
+</script>
+<script>
+// Mockup 3D da arte (caneca, copo, garrafa): three.js é carregado só quando alguém toca em "Ver em 3D"
+(() => {
+  const $ = id => document.getElementById(id);
+  const modal = $('mArte'), imgBox = $('arteImgBox'), box3d = $('arte3dBox'), btn3d = $('btn3d'), btnMock = $('btnMock'), info = $('mkInfo');
+  const selModelo = $('mkModelo'), inpCor = $('mkCor'), inpCob = $('mkCob'), cobV = $('mkCobV'), auto = $('mkAuto');
+  let mock = null, aberto = false, carregando = false;
+  function carregarScript(src) {
+    return new Promise((ok, erro) => {
+      if (window.RainhaMockup3D) return ok();
+      const s = document.createElement('script');
+      s.src = src; s.onload = ok;
+      s.onerror = () => erro(new Error('Não consegui carregar ' + src + '. Confira se o arquivo foi copiado para a pasta assets do sistema.'));
+      document.head.append(s);
+    });
+  }
+
+  function atualizarInfo() {
+    if (!mock) return;
+    const m = mock.medidas(), r = m.img.w / m.img.h, ra = m.area.w / m.area.h;
+    const f = n => n.toFixed(1).replace('.', ',');
+    let t = 'Área de impressão aproximada: ' + f(m.area.w) + ' × ' + f(m.area.h) + ' cm. Sua arte: ' + m.img.w + ' × ' + m.img.h + ' px.';
+    if (Math.abs(r / ra - 1) > 0.2) t += ' A proporção da arte (' + f(r) + ':1) é diferente da área (' + f(ra) + ':1): ela aparece esticada ou espremida. Ajuste a arte para cerca de ' + f(ra) + ':1.';
+    info.textContent = t;
+  }
+  async function abrir3d() {
+    if (carregando) return;
+    carregando = true; btn3d.disabled = true; info.textContent = 'Carregando o 3D…';
+    imgBox.hidden = true; box3d.hidden = false;
+    try {
+      const c = document.createElement('canvas');
+      if (!(c.getContext('webgl2') || c.getContext('webgl'))) throw new Error('O navegador não liberou o WebGL (confira se a aceleração de hardware está ligada nas configurações).');
+      await carregarScript('assets/mockup3d.bundle.js');   // arquivo comum do próprio sistema: não depende de internet
+      mock = await window.RainhaMockup3D.criarMockup($('cena3d'), {src: $('arteGrande').src, modelo: selModelo.value, cor: inpCor.value});
+      inpCob.value = Math.round(mock.cobertura() * 100); cobV.textContent = inpCob.value + '%';
+      mock.girarSozinho(auto.checked);
+      aberto = true; btn3d.querySelector('span').textContent = 'Ver imagem'; btnMock.hidden = false;
+      atualizarInfo();
+    } catch (e) {
+      console.error(e);
+      imgBox.hidden = false; box3d.hidden = true; mock = null;
+      alert('Não foi possível abrir o 3D.\n\nDetalhe: ' + (e && e.message ? e.message : e));
+    }
+    carregando = false; btn3d.disabled = false;
+  }
+  function fechar3d() {
+    if (mock) { mock.destruir(); mock = null; }
+    aberto = false; imgBox.hidden = false; box3d.hidden = true; btnMock.hidden = true; btn3d.querySelector('span').textContent = 'Ver em 3D';
+  }
+  btn3d.onclick = () => aberto ? fechar3d() : abrir3d();
+  modal.addEventListener('hidden.bs.modal', fechar3d);
+  selModelo.onchange = () => { mock.definir({modelo: selModelo.value}); inpCob.value = Math.round(mock.cobertura() * 100); cobV.textContent = inpCob.value + '%'; atualizarInfo(); };
+  inpCor.oninput = () => mock && mock.definir({cor: inpCor.value});
+  inpCob.oninput = () => { cobV.textContent = inpCob.value + '%'; mock && (mock.definir({cobertura: inpCob.value / 100}), atualizarInfo()); };
+  auto.onchange = () => mock && mock.girarSozinho(auto.checked);
+  btnMock.onclick = async () => {
+    if (!mock) return;
+    const blob = await (await fetch(mock.imagem())).blob(), file = new File([blob], 'mockup-pedido.png', {type: 'image/png'});
+    if (navigator.canShare && navigator.canShare({files: [file]})) {
+      try { await navigator.share({files: [file], text: 'Mockup do seu pedido – Rainha dos Personalizados'}); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mockup-pedido.png'; document.body.append(a); a.click(); a.remove();
+    info.textContent = 'Mockup baixado (mockup-pedido.png). Anexe o arquivo na conversa do WhatsApp.';
+  };
+})();
+</script>
+<script>
+// Modo bancada: tela sempre ligada e quadro atualizado a cada minuto (para deixar o celular/tablet na bancada de produção)
+(() => {
+  const btn = document.getElementById('btnBancada'), rot = btn.querySelector('span'), CH = 'rainha-bancada';
+  let lock = null, timer = null;
+  const ligado = () => { try { return localStorage.getItem(CH) === '1'; } catch (e) { return false; } };
+  const guardar = on => { try { on ? localStorage.setItem(CH, '1') : localStorage.removeItem(CH); } catch (e) {} };
+  async function telaLigada() { try { if ('wakeLock' in navigator) lock = await navigator.wakeLock.request('screen'); } catch (e) {} }
+  function ligar() {
+    telaLigada();
+    timer = setInterval(() => {   // só atualiza se ninguém estiver usando a página
+      const a = document.activeElement ? document.activeElement.tagName : '';
+      if (document.hidden || document.querySelector('.modal.show') || /INPUT|SELECT|TEXTAREA/.test(a)) return;
+      location.reload();
+    }, 60000);
+  }
+  function desligar() { clearInterval(timer); if (lock) { lock.release().catch(() => {}); lock = null; } }
+  function mostrar() {
+    const on = ligado();
+    btn.setAttribute('aria-pressed', on); btn.classList.toggle('btn-primary', on); btn.classList.toggle('btn-outline-secondary', !on);
+    rot.textContent = on ? 'Modo bancada: ligado' : 'Modo bancada';
+  }
+  btn.onclick = () => { if (ligado()) { guardar(false); desligar(); } else { guardar(true); ligar(); } mostrar(); };
+  document.addEventListener('visibilitychange', () => { if (ligado() && !document.hidden && !lock) telaLigada(); });
+  if (ligado()) ligar();
+  mostrar();
+})();
+</script>
+<?php page_end();

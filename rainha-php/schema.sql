@@ -1,0 +1,185 @@
+CREATE DATABASE IF NOT EXISTS rainha_personalizados CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE rainha_personalizados;
+
+CREATE TABLE usuarios (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(80) NOT NULL,
+  usuario VARCHAR(40) NOT NULL UNIQUE,
+  senha_hash VARCHAR(255) NOT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE login_falhas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  ip VARCHAR(45) NOT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (ip)
+) ENGINE=InnoDB;
+
+CREATE TABLE configuracoes (
+  chave VARCHAR(40) PRIMARY KEY,
+  valor TEXT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE clientes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(120) NOT NULL,
+  telefone VARCHAR(30) NULL,
+  endereco TEXT NULL,
+  data_nascimento DATE NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE fornecedores (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(120) NOT NULL,
+  telefone VARCHAR(30) NULL,
+  observacoes TEXT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE produtos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(120) NOT NULL,
+  estoque INT NOT NULL DEFAULT 0,
+  valor_custo DECIMAL(10,2) NOT NULL DEFAULT 0,
+  valor_venda DECIMAL(10,2) NOT NULL DEFAULT 0,
+  descricao VARCHAR(200) NULL,
+  foto VARCHAR(80) NULL,
+  foto_credito VARCHAR(255) NULL,   -- crédito do autor quando a foto veio da internet (CC BY)
+  no_catalogo TINYINT(1) NOT NULL DEFAULT 1,
+  fornecedor_id INT NULL,
+  codigo_barras VARCHAR(30) NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_produtos_codigo (codigo_barras),
+  FOREIGN KEY (fornecedor_id) REFERENCES fornecedores(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE vendas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  cliente_id INT NULL,
+  data_venda DATE NOT NULL,
+  forma_pagamento VARCHAR(30) NOT NULL,
+  total DECIMAL(10,2) NOT NULL DEFAULT 0,
+  custo_total DECIMAL(10,2) NOT NULL DEFAULT 0,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (data_venda),
+  FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE venda_itens (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  venda_id INT NOT NULL,
+  produto_id INT NULL,
+  produto_nome VARCHAR(120) NOT NULL,
+  quantidade INT NOT NULL,
+  valor_unit DECIMAL(10,2) NOT NULL,
+  custo_unit DECIMAL(10,2) NOT NULL,
+  FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE,
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE pedidos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  cliente_id INT NULL,
+  cliente_nome VARCHAR(120) NOT NULL,
+  descricao TEXT NULL,
+  produto_id INT NULL,            -- opcional: produto do estoque vinculado ao pedido
+  quantidade INT NOT NULL DEFAULT 1,
+  data_entrega DATE NULL,
+  valor DECIMAL(10,2) NOT NULL DEFAULT 0,
+  custo_extra DECIMAL(10,2) NOT NULL DEFAULT 0,  -- insumos, arte etc. (entra no lucro da venda)
+  status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue') NOT NULL DEFAULT 'Novo',
+  venda_id INT NULL,              -- venda gerada ao marcar como Entregue
+  arte_arquivo VARCHAR(80) NULL,   -- imagem da arte (pasta uploads)
+  arte_status ENUM('Sem arte','Enviada','Aprovada') NOT NULL DEFAULT 'Sem arte',
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
+  FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE pedido_itens (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  produto_id INT NULL,             -- produto do estoque (sai do estoque na entrega); vazio = item avulso
+  descricao VARCHAR(200) NOT NULL,
+  quantidade INT NOT NULL DEFAULT 1,
+  valor_unit DECIMAL(10,2) NOT NULL DEFAULT 0,
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE,
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE pedido_pagamentos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  valor DECIMAL(10,2) NOT NULL,
+  forma VARCHAR(30) NOT NULL,
+  data_pagamento DATE NOT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE orcamentos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  cliente_id INT NULL,
+  cliente_nome VARCHAR(120) NOT NULL,
+  validade DATE NULL,
+  desconto DECIMAL(10,2) NOT NULL DEFAULT 0,
+  observacoes TEXT NULL,
+  status ENUM('Aberto','Aprovado','Recusado','Convertido') NOT NULL DEFAULT 'Aberto',
+  pedido_id INT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE orcamento_itens (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  orcamento_id INT NOT NULL,
+  produto_id INT NULL,
+  descricao VARCHAR(200) NOT NULL,
+  quantidade INT NOT NULL DEFAULT 1,
+  valor_unit DECIMAL(10,2) NOT NULL DEFAULT 0,
+  FOREIGN KEY (orcamento_id) REFERENCES orcamentos(id) ON DELETE CASCADE,
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE compras (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  fornecedor_id INT NOT NULL,
+  data_compra DATE NOT NULL,
+  observacoes VARCHAR(255) NULL,
+  total DECIMAL(10,2) NOT NULL DEFAULT 0,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (data_compra),
+  FOREIGN KEY (fornecedor_id) REFERENCES fornecedores(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE compra_itens (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  compra_id INT NOT NULL,
+  produto_id INT NULL,
+  descricao VARCHAR(160) NOT NULL,
+  quantidade INT NOT NULL,
+  valor_unit DECIMAL(10,2) NOT NULL,
+  estoque_ok TINYINT(1) NOT NULL DEFAULT 0,   -- 1 = esta linha deu entrada no estoque
+  FOREIGN KEY (compra_id) REFERENCES compras(id) ON DELETE CASCADE,
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE despesas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  descricao VARCHAR(160) NOT NULL,
+  categoria VARCHAR(40) NOT NULL DEFAULT 'Outros',
+  valor DECIMAL(10,2) NOT NULL,
+  data_despesa DATE NOT NULL,
+  forma VARCHAR(30) NOT NULL DEFAULT 'Pix',
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (data_despesa)
+) ENGINE=InnoDB;
+
+INSERT INTO produtos (nome, estoque, valor_custo, valor_venda) VALUES
+ ('Caneca Branca 325ml', 24, 9.00, 32.00),
+ ('Copo Long Drink', 15, 7.50, 28.00),
+ ('Garrafa Squeeze 500ml', 4, 14.00, 45.00);

@@ -1,0 +1,126 @@
+<?php
+// Estrutura do banco + migrações versionadas. Usado pelo atualizador (atualizar.php) depois de cada atualização.
+// Tudo aqui é "idempotente": pode rodar quantas vezes quiser; só cria o que estiver faltando.
+declare(strict_types=1);
+
+function mg_existe(PDO $pdo, string $sql, array $p): bool { $s = $pdo->prepare($sql); $s->execute($p); return (bool)$s->fetchColumn(); }
+function mg_tem_tabela(PDO $pdo, string $t): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$t]); }
+function mg_tem_coluna(PDO $pdo, string $t, string $c): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, $c]); }
+function mg_tem_fk(PDO $pdo, string $t, string $c): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL', [$t, $c]); }
+function mg_rodar(PDO $pdo, array &$log, string $desc, string $sql): void {
+    try { $pdo->exec($sql); $log[] = ['ok', $desc]; }
+    catch (Throwable $x) { $log[] = ['erro', $desc . ' — ' . $x->getMessage()]; }
+}
+
+/** Confere todas as tabelas/colunas das versões anteriores e cria o que faltar. Devolve [[ 'ok'|'erro', mensagem ], ...] */
+function migrar_banco(PDO $pdo): array {
+    $log = [];
+    $tabelas = [
+     'usuarios' => 'CREATE TABLE usuarios (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(80) NOT NULL, usuario VARCHAR(40) NOT NULL UNIQUE, senha_hash VARCHAR(255) NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB',
+     'login_falhas' => 'CREATE TABLE login_falhas (id INT AUTO_INCREMENT PRIMARY KEY, ip VARCHAR(45) NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (ip)) ENGINE=InnoDB',
+     'despesas' => 'CREATE TABLE despesas (id INT AUTO_INCREMENT PRIMARY KEY, descricao VARCHAR(160) NOT NULL, categoria VARCHAR(40) NOT NULL DEFAULT \'Outros\', valor DECIMAL(10,2) NOT NULL, data_despesa DATE NOT NULL, forma VARCHAR(30) NOT NULL DEFAULT \'Pix\', criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (data_despesa)) ENGINE=InnoDB',
+    ];
+    foreach ($tabelas as $t => $sql) {
+        if (mg_tem_tabela($pdo, $t)) $log[] = ['ok', "Tabela $t já existe"];
+        else mg_rodar($pdo, $log, "Criada a tabela $t", $sql);
+    }
+
+    // Colunas novas dos pedidos
+    if (mg_tem_coluna($pdo, 'pedidos', 'custo_extra')) $log[] = ['ok', 'pedidos.custo_extra já existe'];
+    else mg_rodar($pdo, $log, 'Criada a coluna pedidos.custo_extra', 'ALTER TABLE pedidos ADD COLUMN custo_extra DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER valor');
+
+    if (mg_tem_coluna($pdo, 'pedidos', 'venda_id')) $log[] = ['ok', 'pedidos.venda_id já existe'];
+    else mg_rodar($pdo, $log, 'Criada a coluna pedidos.venda_id', 'ALTER TABLE pedidos ADD COLUMN venda_id INT NULL AFTER status');
+
+    if (mg_tem_coluna($pdo, 'pedidos', 'venda_id') && !mg_tem_fk($pdo, 'pedidos', 'venda_id'))
+        mg_rodar($pdo, $log, 'Criado o vínculo pedidos.venda_id → vendas', 'ALTER TABLE pedidos ADD CONSTRAINT fk_pedidos_venda FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE SET NULL');
+
+    // Pagamentos dos pedidos (depende de pedidos)
+    if (mg_tem_tabela($pdo, 'pedido_pagamentos')) $log[] = ['ok', 'Tabela pedido_pagamentos já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela pedido_pagamentos', 'CREATE TABLE pedido_pagamentos (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, valor DECIMAL(10,2) NOT NULL, forma VARCHAR(30) NOT NULL, data_pagamento DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
+
+    // Arte do pedido
+    foreach ([['arte_arquivo', 'VARCHAR(80) NULL'], ['arte_status', "ENUM('Sem arte','Enviada','Aprovada') NOT NULL DEFAULT 'Sem arte'"]] as [$col, $def]) {
+        if (mg_tem_coluna($pdo, 'pedidos', $col)) $log[] = ['ok', "pedidos.$col já existe"];
+        else mg_rodar($pdo, $log, "Criada a coluna pedidos.$col", "ALTER TABLE pedidos ADD COLUMN $col $def");
+    }
+    // Orçamentos
+    if (mg_tem_tabela($pdo, 'orcamentos')) $log[] = ['ok', 'Tabela orcamentos já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela orcamentos', "CREATE TABLE orcamentos (id INT AUTO_INCREMENT PRIMARY KEY, cliente_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, validade DATE NULL, desconto DECIMAL(10,2) NOT NULL DEFAULT 0, observacoes TEXT NULL, status ENUM('Aberto','Aprovado','Recusado','Convertido') NOT NULL DEFAULT 'Aberto', pedido_id INT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE SET NULL) ENGINE=InnoDB");
+    if (mg_tem_tabela($pdo, 'orcamento_itens')) $log[] = ['ok', 'Tabela orcamento_itens já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela orcamento_itens', 'CREATE TABLE orcamento_itens (id INT AUTO_INCREMENT PRIMARY KEY, orcamento_id INT NOT NULL, produto_id INT NULL, descricao VARCHAR(200) NOT NULL, quantidade INT NOT NULL DEFAULT 1, valor_unit DECIMAL(10,2) NOT NULL DEFAULT 0, FOREIGN KEY (orcamento_id) REFERENCES orcamentos(id) ON DELETE CASCADE, FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL) ENGINE=InnoDB');
+
+    // Catálogo e mensagens
+    if (mg_tem_tabela($pdo, 'configuracoes')) $log[] = ['ok', 'Tabela configuracoes já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela configuracoes', 'CREATE TABLE configuracoes (chave VARCHAR(40) PRIMARY KEY, valor TEXT NULL) ENGINE=InnoDB');
+    foreach ([['descricao', 'VARCHAR(200) NULL'], ['foto', 'VARCHAR(80) NULL'], ['no_catalogo', 'TINYINT(1) NOT NULL DEFAULT 1']] as [$col, $def]) {
+        if (mg_tem_coluna($pdo, 'produtos', $col)) $log[] = ['ok', "produtos.$col já existe"];
+        else mg_rodar($pdo, $log, "Criada a coluna produtos.$col", "ALTER TABLE produtos ADD COLUMN $col $def");
+    }
+
+    // Novos status de pedido (Aguardando retirada e Saiu para entrega)
+    $tipoStatus = (string)$pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pedidos' AND COLUMN_NAME = 'status'")->fetchColumn();
+    if (str_contains($tipoStatus, 'Aguardando retirada') && str_contains($tipoStatus, 'Saiu para entrega')) $log[] = ['ok', 'Status de pedido já atualizados'];
+    else mg_rodar($pdo, $log, 'Incluídos os status Aguardando retirada e Saiu para entrega', "ALTER TABLE pedidos MODIFY status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue') NOT NULL DEFAULT 'Novo'");
+
+    // Fornecedores e compras
+    if (mg_tem_tabela($pdo, 'fornecedores')) $log[] = ['ok', 'Tabela fornecedores já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela fornecedores', 'CREATE TABLE fornecedores (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(120) NOT NULL, telefone VARCHAR(30) NULL, observacoes TEXT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+    if (mg_tem_coluna($pdo, 'produtos', 'fornecedor_id')) $log[] = ['ok', 'produtos.fornecedor_id já existe'];
+    else mg_rodar($pdo, $log, 'Criada a coluna produtos.fornecedor_id', 'ALTER TABLE produtos ADD COLUMN fornecedor_id INT NULL');
+    if (mg_tem_coluna($pdo, 'produtos', 'fornecedor_id') && !mg_tem_fk($pdo, 'produtos', 'fornecedor_id'))
+        mg_rodar($pdo, $log, 'Criado o vínculo produtos.fornecedor_id → fornecedores', 'ALTER TABLE produtos ADD CONSTRAINT fk_produtos_fornecedor FOREIGN KEY (fornecedor_id) REFERENCES fornecedores(id) ON DELETE SET NULL');
+    if (mg_tem_tabela($pdo, 'compras')) $log[] = ['ok', 'Tabela compras já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela compras', 'CREATE TABLE compras (id INT AUTO_INCREMENT PRIMARY KEY, fornecedor_id INT NOT NULL, data_compra DATE NOT NULL, observacoes VARCHAR(255) NULL, total DECIMAL(10,2) NOT NULL DEFAULT 0, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (data_compra), FOREIGN KEY (fornecedor_id) REFERENCES fornecedores(id) ON DELETE RESTRICT) ENGINE=InnoDB');
+    if (mg_tem_tabela($pdo, 'compra_itens')) $log[] = ['ok', 'Tabela compra_itens já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela compra_itens', 'CREATE TABLE compra_itens (id INT AUTO_INCREMENT PRIMARY KEY, compra_id INT NOT NULL, produto_id INT NULL, descricao VARCHAR(160) NOT NULL, quantidade INT NOT NULL, valor_unit DECIMAL(10,2) NOT NULL, estoque_ok TINYINT(1) NOT NULL DEFAULT 0, FOREIGN KEY (compra_id) REFERENCES compras(id) ON DELETE CASCADE, FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL) ENGINE=InnoDB');
+
+    // Código de barras dos produtos
+    if (mg_tem_coluna($pdo, 'produtos', 'codigo_barras')) $log[] = ['ok', 'produtos.codigo_barras já existe'];
+    else mg_rodar($pdo, $log, 'Criada a coluna produtos.codigo_barras', 'ALTER TABLE produtos ADD COLUMN codigo_barras VARCHAR(30) NULL');
+    if (mg_tem_coluna($pdo, 'produtos', 'codigo_barras')) {
+        if (mg_existe($pdo, "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'produtos' AND INDEX_NAME = 'uk_produtos_codigo'", [])) $log[] = ['ok', 'Índice único do código de barras já existe'];
+        else mg_rodar($pdo, $log, 'Criado o índice único do código de barras', 'ALTER TABLE produtos ADD UNIQUE KEY uk_produtos_codigo (codigo_barras)');
+    }
+
+    // Crédito das fotos escolhidas na internet
+    if (mg_tem_coluna($pdo, 'produtos', 'foto_credito')) $log[] = ['ok', 'produtos.foto_credito já existe'];
+    else mg_rodar($pdo, $log, 'Criada a coluna produtos.foto_credito', 'ALTER TABLE produtos ADD COLUMN foto_credito VARCHAR(255) NULL');
+
+    // Vários produtos por pedido (a baixa de estoque na entrega vale para todos)
+    if (mg_tem_tabela($pdo, 'pedido_itens')) $log[] = ['ok', 'Tabela pedido_itens já existe'];
+    else mg_rodar($pdo, $log, 'Criada a tabela pedido_itens', 'CREATE TABLE pedido_itens (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, produto_id INT NULL, descricao VARCHAR(200) NOT NULL, quantidade INT NOT NULL DEFAULT 1, valor_unit DECIMAL(10,2) NOT NULL DEFAULT 0, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE, FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL) ENGINE=InnoDB');
+
+    return $log;
+}
+
+/**
+ * Migrações NOVAS (a partir da v1.0.0): adicione aqui, com id único e crescente. Cada uma roda uma única vez
+ * e fica registrada na tabela migracoes_aplicadas. Exemplo:
+ *   '2026-12-01_exemplo' => ['Cria a coluna X em clientes', function (PDO $pdo) {
+ *       if (!mg_tem_coluna($pdo, 'clientes', 'x')) $pdo->exec('ALTER TABLE clientes ADD COLUMN x VARCHAR(40) NULL');
+ *   }],
+ */
+function lista_migracoes(): array {
+    return [
+    ];
+}
+
+/** Roda a conferência da estrutura + as migrações pendentes. Lança exceção se algo falhar. Devolve o relatório. */
+function rodar_migracoes(PDO $pdo): array {
+    $rel = [];
+    $pdo->exec('CREATE TABLE IF NOT EXISTS migracoes_aplicadas (id VARCHAR(80) PRIMARY KEY, aplicada_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+    $base = migrar_banco($pdo);
+    $erros = array_filter($base, fn($l) => $l[0] === 'erro');
+    if ($erros) throw new RuntimeException('Conferência do banco: ' . implode(' | ', array_map(fn($l) => $l[1], $erros)));
+    $criou = array_filter($base, fn($l) => !str_contains($l[1], 'já existe') && !str_contains($l[1], 'já atualizados'));
+    foreach ($criou as $l) $rel[] = $l[1];
+    $feitas = $pdo->query('SELECT id FROM migracoes_aplicadas')->fetchAll(PDO::FETCH_COLUMN);
+    foreach (lista_migracoes() as $id => [$desc, $fn]) {
+        if (in_array($id, $feitas, true)) continue;
+        $fn($pdo);
+        $pdo->prepare('INSERT INTO migracoes_aplicadas (id) VALUES (?)')->execute([$id]);
+        $rel[] = $desc;
+    }
+    return $rel;
+}
