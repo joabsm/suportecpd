@@ -1,9 +1,13 @@
-# Ao enviar uma tag vX.Y.Z, gera o pacote do Rainha (rainha-php/empacotar.php) e publica a Release com o zip anexado.
+# Sempre que o arquivo rainha-php/VERSION mudar na branch main, gera o pacote do Rainha
+# (rainha-php/empacotar.php) e publica a Release vX.Y.Z com o zip anexado.
+# Também pode ser disparado à mão: Actions → Release Rainha → Run workflow.
 # Assinatura (opcional): crie o segredo CHAVE_PRIVADA no repositório com o conteúdo do chave_privada.txt.
 name: Release Rainha
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['rainha-php/VERSION']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -15,16 +19,27 @@ jobs:
         with:
           php-version: '8.3'
           extensions: zip, sodium
+      - name: Ler versão
+        id: v
+        run: echo "ver=$(tr -d ' \r\n' < rainha-php/VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Já existe release desta versão?
+        id: ja
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.v.outputs.ver }}" >/dev/null 2>&1; then echo "existe=1" >> "$GITHUB_OUTPUT"; else echo "existe=0" >> "$GITHUB_OUTPUT"; fi
       - name: Gerar pacote
+        if: steps.ja.outputs.existe == '0'
         working-directory: rainha-php
         env:
           CHAVE: ${{ secrets.CHAVE_PRIVADA }}
         run: |
           if [ -n "$CHAVE" ]; then printf '%s\n' "$CHAVE" > chave_privada.txt; fi
-          php empacotar.php "${GITHUB_REF_NAME#v}"
+          php empacotar.php "${{ steps.v.outputs.ver }}"
       - name: Publicar release
+        if: steps.ja.outputs.existe == '0'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" rainha-php/dist/rainha-v*.zip \
-            --title "Rainha dos Personalizados $GITHUB_REF_NAME" --generate-notes
+          gh release create "v${{ steps.v.outputs.ver }}" rainha-php/dist/rainha-v*.zip \
+            --target "$GITHUB_SHA" --title "Rainha dos Personalizados v${{ steps.v.outputs.ver }}" --generate-notes
