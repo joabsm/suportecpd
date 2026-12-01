@@ -103,6 +103,9 @@ function migrar_banco(PDO $pdo): array {
  */
 function lista_migracoes(): array {
     return [
+        '2026-12-01_metas' => ['Criada a tabela de metas de vendas', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'metas')) $pdo->exec('CREATE TABLE metas (mes CHAR(7) PRIMARY KEY, valor_vendas DECIMAL(10,2) NOT NULL, valor_lucro DECIMAL(10,2) NULL) ENGINE=InnoDB');
+        }],
     ];
 }
 

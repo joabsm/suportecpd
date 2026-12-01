@@ -183,3 +183,9 @@ INSERT INTO produtos (nome, estoque, valor_custo, valor_venda) VALUES
  ('Caneca Branca 325ml', 24, 9.00, 32.00),
  ('Copo Long Drink', 15, 7.50, 28.00),
  ('Garrafa Squeeze 500ml', 4, 14.00, 45.00);
+
+CREATE TABLE metas (
+  mes CHAR(7) PRIMARY KEY,
+  valor_vendas DECIMAL(10,2) NOT NULL,
+  valor_lucro DECIMAL(10,2) NULL
+) ENGINE=InnoDB;

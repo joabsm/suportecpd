@@ -2,6 +2,7 @@
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/whats.php';
+require __DIR__ . '/includes/metas.php';
 
 $s = $pdo->prepare('SELECT COALESCE(SUM(total),0) f, COALESCE(SUM(total-custo_total),0) l FROM vendas WHERE data_venda >= ?');
 $s->execute([date('Y-m-01')]);
@@ -23,6 +24,7 @@ $cobrar = $pdo->query("SELECT p.id, p.cliente_nome, p.status, c.telefone, p.valo
     LEFT JOIN (SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos GROUP BY pedido_id) g ON g.pedido_id = p.id
     WHERE p.valor - COALESCE(g.t, 0) > 0 ORDER BY (p.status = 'Entregue') DESC, p.data_entrega IS NULL, p.data_entrega LIMIT 6")->fetchAll();
 
+try { $meta = meta_resumo($pdo, date('Y-m')); } catch (Throwable) { $meta = null; }   // tabela metas ainda não criada
 page_start('Início', 'index');
 ?>
 <h1 class="mb-3">Olá, Rainha!</h1>
@@ -32,6 +34,7 @@ page_start('Início', 'index');
   <?php endforeach; ?>
 </div>
 <div class="row g-3">
+  <?php if ($meta): ?><div class="col-12 col-lg-8"><?= meta_card_html($meta) ?></div><?php endif; ?>
   <div class="col-lg-4"><div class="cardx h-100"><h2 class="fs-6 fw-bold"><i class="bi bi-balloon-heart" aria-hidden="true"></i> Aniversariantes (30 dias)</h2>
     <?php foreach ($aniv as $c):
         $tel = preg_replace('/\D/', '', (string)$c['telefone']);

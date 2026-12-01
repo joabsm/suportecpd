@@ -58,3 +58,6 @@ h1{font-size:1.5rem;font-weight:700}
 /* Abas dos relatórios */
 .nav-pills{--bs-nav-pills-link-active-bg:var(--pri);--bs-nav-link-color:var(--mut);--bs-nav-link-hover-color:var(--pri)}
 .nav-pills .nav-link{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}
+
+/* metas de vendas */
+.progress{height:.9rem;background:#f6dfe5;border-radius:99px}.progress-bar{background:var(--pri);border-radius:99px}.progress-bar.ok{background:#1f7a4d}.meta-val{color:var(--gold)}
