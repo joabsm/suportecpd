@@ -1,0 +1,7 @@
+{
+  "name": "mockup-studio",
+  "private": true,
+  "scripts": { "build": "esbuild entry.js --bundle --minify --format=iife --target=es2020 --outfile=../rainha-php/assets/mockup-studio.js" },
+  "dependencies": { "three": "0.160.0" },
+  "devDependencies": { "esbuild": "*" }
+}

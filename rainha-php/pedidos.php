@@ -342,6 +342,7 @@ page_start('Pedidos', 'pedidos');
     <button type="button" class="btn btn-primary" id="btn3d"><i class="bi bi-badge-3d" aria-hidden="true"></i> <span>Ver em 3D</span></button>
     <button type="button" class="btn btn-outline-success" id="btnMock" hidden><i class="bi bi-share" aria-hidden="true"></i> Compartilhar mockup</button>
     <a class="btn btn-outline-primary" id="arteBaixar" href="#"><i class="bi bi-download" aria-hidden="true"></i> Baixar imagem</a>
+    <a class="btn btn-outline-primary" id="arteEstudio" href="mockup.php"><i class="bi bi-box" aria-hidden="true"></i> Abrir no estúdio 3D</a>
   </div>
 </div></div></div>
 <script>
@@ -386,6 +387,7 @@ document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
   document.getElementById('mArteT').textContent = ev.relatedTarget.dataset.titulo;
   document.getElementById('arteBaixar').href = ev.relatedTarget.dataset.src + '&baixar=1';
+  document.getElementById('arteEstudio').href = 'mockup.php?pedido=' + ((ev.relatedTarget.dataset.src.match(/[?&]id=(\d+)/) || [])[1] || '');
 });
 const fmt = v => Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
 document.getElementById('mPags').addEventListener('show.bs.modal', ev => {

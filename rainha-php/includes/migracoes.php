@@ -106,6 +106,9 @@ function lista_migracoes(): array {
         '2026-12-01_metas' => ['Criada a tabela de metas de vendas', function (PDO $pdo) {
             if (!mg_tem_tabela($pdo, 'metas')) $pdo->exec('CREATE TABLE metas (mes CHAR(7) PRIMARY KEY, valor_vendas DECIMAL(10,2) NOT NULL, valor_lucro DECIMAL(10,2) NULL) ENGINE=InnoDB');
         }],
+        '2026-12-02_mockups' => ['Criada a tabela da galeria de mockups', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'mockups')) $pdo->exec('CREATE TABLE mockups (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(120) NOT NULL, produto VARCHAR(30) NOT NULL, pedido_id INT NULL, arquivo VARCHAR(80) NOT NULL, arte_arquivo VARCHAR(80) NULL, projeto MEDIUMTEXT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE SET NULL) ENGINE=InnoDB');
+        }],
     ];
 }
 

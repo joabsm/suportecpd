@@ -1,10 +1,15 @@
 <?php
 // Entrega imagens (arte do pedido ou foto do produto) só para quem está logada
-//   arte.php?id=PEDIDO   |   arte.php?produto=PRODUTO   (+ &baixar=1 para baixar o arquivo)
+//   arte.php?id=PEDIDO   |   arte.php?produto=PRODUTO   |   arte.php?mockup=ID[&arte=1]   (+ &baixar=1 para baixar o arquivo)
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/arte.php';
 session_write_close();
-if (isset($_GET['produto'])) {
+if (isset($_GET['mockup'])) {
+    $n = (int)$_GET['mockup'];
+    $col = isset($_GET['arte']) ? 'arte_arquivo' : 'arquivo';
+    $s = $pdo->prepare("SELECT $col FROM mockups WHERE id=?");
+    $rotulo = "mockup-$n" . (isset($_GET['arte']) ? '-arte' : '');
+} elseif (isset($_GET['produto'])) {
     $n = (int)$_GET['produto'];
     $s = $pdo->prepare('SELECT foto FROM produtos WHERE id=?');
     $rotulo = "produto-$n";
