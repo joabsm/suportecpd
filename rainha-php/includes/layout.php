@@ -3,8 +3,24 @@ function nav_itens(): array {
     return [
         'Principal' => ['index' => ['house', 'Início'], 'orcamentos' => ['file-earmark-text', 'Orçamentos'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'vendas' => ['cart3', 'Vendas'], 'clientes' => ['people', 'Clientes'], 'produtos' => ['box-seam', 'Produtos'], 'scanner' => ['upc-scan', 'Scanner'], 'fornecedores' => ['truck', 'Fornecedores'], 'catalogo' => ['grid', 'Catálogo'], 'mockup' => ['badge-3d', 'Mockup 3D']],
         'Financeiro' => ['despesas' => ['wallet2', 'Despesas'], 'fluxo' => ['cash-stack', 'Fluxo de caixa'], 'relatorios' => ['bar-chart-line', 'Relatórios'], 'metas' => ['bullseye', 'Metas de vendas']],
-        'Sistema' => ['mensagens' => ['chat-dots', 'Mensagens'], 'configuracoes' => ['gear', 'Configurações'], 'backup' => ['cloud-arrow-down', 'Backup'], 'atualizar' => ['arrow-repeat', 'Atualizações'], 'conta' => ['person-gear', 'Minha conta']],
+        'Sistema' => ['configuracoes' => ['gear', 'Configurações']],
     ];
+}
+/** Miniatura de perfil do cliente: a foto, ou as iniciais num círculo colorido. */
+function cli_avatar(array $c, int $px = 40): string {
+    $nome = trim((string)($c['nome'] ?? $c['cliente_nome'] ?? ''));
+    $st = 'width:' . $px . 'px;height:' . $px . 'px;font-size:' . round($px * .4) . 'px';
+    if (!empty($c['foto'])) return '<img class="av" style="' . $st . '" src="arte.php?cliente=' . (int)$c['id'] . '&mini=1&v=' . substr((string)$c['foto'], 0, 8) . '" alt="" loading="lazy">';
+    $ini = '';
+    foreach (array_slice(preg_split('/\s+/u', $nome, -1, PREG_SPLIT_NO_EMPTY), 0, 2) as $w) $ini .= mb_strtoupper(mb_substr($w, 0, 1));
+    return '<span class="av av-ini" style="' . $st . ';--h:' . (crc32($nome) % 360) . '" aria-hidden="true">' . e($ini ?: '?') . '</span>';
+}
+/** Abas de Configurações: mensagens, backup, atualizações e conta ficam todas aqui dentro. */
+function config_abas(string $ativa): void {
+    $abas = ['configuracoes' => ['sliders', 'Geral'], 'mensagens' => ['chat-dots', 'Mensagens'], 'backup' => ['cloud-arrow-down', 'Backup'], 'atualizar' => ['arrow-repeat', 'Atualizações'], 'conta' => ['person-gear', 'Minha conta']];
+    echo '<nav class="cfg-abas" aria-label="Seções de Configurações">';
+    foreach ($abas as $f => [$ico, $txt]) echo '<a href="' . $f . '.php"' . ($f === $ativa ? ' class="on" aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span></a>';
+    echo '</nav>';
 }
 function nav_html(string $ativo): void {
     foreach (nav_itens() as $secao => $itens) {

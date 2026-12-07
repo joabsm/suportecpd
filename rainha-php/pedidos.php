@@ -121,7 +121,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($p && $n > $p['estoque']) { flash("Estoque insuficiente de {$p['nome']} (disponível: {$p['estoque']}).", 'danger'); go('pedidos.php'); }
             }
         }
-        $valor = max(0, (float)post('valor'));
+        // valor = subtotal - desconto (o desconto vem em R$ ou em %)
+        $sub = max(0, (float)post('subtotal'));
+        $dv = max(0, (float)post('desconto_valor'));
+        $desconto = post('desconto_tipo') === '%' ? $sub * min($dv, 100) / 100 : $dv;
+        $desconto = round(min($desconto, $sub), 2);
+        $valor = round($sub - $desconto, 2);
         $sinal = max(0, (float)post('sinal'));
         if (!$id && round($sinal * 100) > round($valor * 100)) { flash('O sinal não pode ser maior que o valor do pedido.', 'danger'); go('pedidos.php'); }
         $c = $pdo->prepare('SELECT id FROM clientes WHERE nome=? LIMIT 1');
@@ -137,15 +142,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('pedidos.php'); }
         if (!$atual) $arteStatus = 'Sem arte';
         elseif ($novaArte && $arteStatus === 'Sem arte') $arteStatus = 'Enviada';
-        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, max(0, (float)post('custo_extra')), $atual, $arteStatus];
+        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra')), $atual, $arteStatus];
         $pdo->beginTransaction();
         try {
             if ($id) {
-                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, custo_extra=?, arte_arquivo=?, arte_status=? WHERE id=?')->execute([...$v, $id]);
+                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=?, arte_arquivo=?, arte_status=? WHERE id=?')->execute([...$v, $id]);
                 $pdo->prepare('DELETE FROM pedido_itens WHERE pedido_id=?')->execute([$id]);
                 $pedidoId = $id;
             } else {
-                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, custo_extra, arte_arquivo, arte_status) VALUES (?,?,?,?,?,?,?,?,?,?)')->execute($v);
+                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
                 $pedidoId = (int)$pdo->lastInsertId();
                 if ($sinal > 0) {
                     $forma = in_array(post('forma_sinal'), FORMAS, true) ? post('forma_sinal') : 'Pix';
@@ -211,8 +216,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, c.telefone,
     COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
     FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
-$produtos = $pdo->query('SELECT id, nome, estoque, valor_venda FROM produtos ORDER BY nome')->fetchAll();
-$clientes = $pdo->query('SELECT nome FROM clientes ORDER BY nome')->fetchAll(PDO::FETCH_COLUMN);
+$produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
+foreach ($produtos as &$pr) { $pr['foto'] = $pr['foto'] ? substr($pr['foto'], 0, 8) : null; $pr['id'] = (int)$pr['id']; } unset($pr);
+$clientes = $pdo->query('SELECT id, nome, telefone, foto FROM clientes ORDER BY nome')->fetchAll();
+foreach ($clientes as &$cl) { $cl['foto'] = $cl['foto'] ? substr($cl['foto'], 0, 8) : null; $cl['id'] = (int)$cl['id']; } unset($cl);
 
 $itensPorPedido = [];
 foreach ($pdo->query('SELECT pedido_id, produto_id, descricao, quantidade, valor_unit FROM pedido_itens ORDER BY id') as $i)
@@ -238,6 +245,7 @@ page_start('Pedidos', 'pedidos');
 <div class="board">
 <?php foreach (STATUS as $st): $col = array_filter($pedidos, fn($o) => $o['status'] === $st); ?>
   <section><h2 class="fs-6 fw-bold d-flex justify-content-between"><?= $st ?> <span class="badge text-bg-light"><?= count($col) ?></span></h2>
+  <div class="col-body">
   <?php foreach ($col as $o):
       $saldo = round($o['valor'] - $o['pago'], 2); ?>
     <article class="cardx">
@@ -252,7 +260,7 @@ page_start('Pedidos', 'pedidos');
           <?php if ($o['arte_status'] === 'Enviada'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn btn-sm btn-outline-primary">Aprovar arte</button></form><?php endif; ?>
         </div>
       <?php endif; ?>
-      <small class="text-secondary d-block">Entrega: <?= dt($o['data_entrega']) ?> · <?= brl($o['valor']) ?></small>
+      <small class="text-secondary d-block">Entrega: <?= dt($o['data_entrega']) ?> · <?= brl($o['valor']) ?><?= $o['desconto'] > 0 ? ' <span class="badge text-bg-light border" title="Desconto já aplicado no valor">desc. ' . brl($o['desconto']) . '</span>' : '' ?></small>
       <?php if ($o['valor'] > 0): ?>
         <small class="d-block mt-1">
           <?php if ($saldo <= 0): ?><span class="badge text-bg-success">Pago</span>
@@ -278,23 +286,28 @@ page_start('Pedidos', 'pedidos');
           </div>
           <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
-          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? []]) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$']) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
           <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
         </span>
       </div>
     </article>
   <?php endforeach; if (!$col) echo '<p class="text-secondary">Vazio</p>'; ?>
+  </div>
   </section>
 <?php endforeach; ?>
 </div>
 
-<datalist id="cls"><?php foreach ($clientes as $n): ?><option value="<?= e($n) ?>"><?php endforeach; ?></datalist>
 <?php modal_head('mPed', 'Novo pedido', 'Editar pedido'); ?>
-  <div class="mb-3"><label class="form-label" for="oCli">Cliente</label><input class="form-control" id="oCli" name="cliente_nome" list="cls" required></div>
+  <div class="mb-3"><label class="form-label" id="oCliLb">Cliente</label>
+    <input type="hidden" id="oCli" name="cliente_nome">
+    <button type="button" class="sel-campo" id="oCliBtn" aria-labelledby="oCliLb oCliTxt"><span id="oCliAv"></span><span class="sel-txt" id="oCliTxt"></span><i class="bi bi-search text-secondary" aria-hidden="true"></i></button></div>
   <h3 class="fs-6 fw-bold">Produtos do pedido <span class="text-secondary fw-normal">(opcional)</span></h3>
   <p class="form-text mt-0">Os produtos do estoque escolhidos aqui saem do estoque quando o pedido for entregue.</p>
   <div id="pedRows"></div>
-  <button type="button" class="btn btn-outline-primary btn-sm mb-3" id="addPedItem"><i class="bi bi-plus-lg" aria-hidden="true"></i> Adicionar produto</button>
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <button type="button" class="btn btn-outline-primary" id="addPedProd"><i class="bi bi-grid" aria-hidden="true"></i> Escolher produtos</button>
+    <button type="button" class="btn btn-outline-secondary" id="addPedItem"><i class="bi bi-plus-lg" aria-hidden="true"></i> Item avulso</button>
+  </div>
   <div class="mb-3"><label class="form-label" for="oDesc">O que será personalizado (nome, cor, tema…)</label><textarea class="form-control" id="oDesc" name="descricao" rows="3"></textarea></div>
   <div class="mb-3"><label class="form-label" for="oArte">Arte / foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
     <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
@@ -302,9 +315,15 @@ page_start('Pedidos', 'pedidos');
       <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
   <div class="mb-3"><label class="form-label" for="oArteSt">Status da arte</label>
     <select class="form-select" id="oArteSt" name="arte_status"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select></div>
-  <div class="row g-3 mb-3">
-    <div class="col-6"><label class="form-label" for="oEnt">Data de entrega</label><input class="form-control" id="oEnt" name="data_entrega" type="date"></div>
-    <div class="col-6"><label class="form-label" for="pValor">Valor (R$)</label><input class="form-control" id="pValor" name="valor" type="number" min="0" step="0.01" value="0"></div>
+  <div class="mb-3"><label class="form-label" for="oEnt">Data de entrega</label><input class="form-control" id="oEnt" name="data_entrega" type="date"></div>
+  <div class="row g-3 mb-1">
+    <div class="col-12 col-sm-4"><label class="form-label" for="pValor">Subtotal (R$)</label><input class="form-control" id="pValor" name="subtotal" type="number" min="0" step="0.01" value="0" inputmode="decimal"></div>
+    <div class="col-12 col-sm-8"><label class="form-label" for="pDesc">Desconto</label>
+      <div class="input-group"><input class="form-control" id="pDesc" name="desconto_valor" type="number" min="0" step="0.01" placeholder="0" inputmode="decimal" aria-describedby="hDesc">
+        <select class="form-select flex-grow-0" style="width:5.5rem" name="desconto_tipo" id="pDescTipo" aria-label="Tipo do desconto"><option value="R$">R$</option><option value="%">%</option></select></div></div>
+  </div>
+  <div class="d-flex justify-content-between align-items-baseline border rounded-3 px-3 py-2 mb-3" style="background:var(--bg2)">
+    <span class="fw-bold">Total do pedido <small class="text-secondary fw-normal" id="hDesc"></small></span><span class="fs-4 fw-bold" id="pTotal" aria-live="polite">R$ 0,00</span>
   </div>
   <div class="mb-3"><label class="form-label" for="oCusto">Custo adicional (insumos, arte…) <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="oCusto" name="custo_extra" type="number" min="0" step="0.01" value="0" aria-describedby="hCusto"><div class="form-text" id="hCusto">Entra no cálculo do lucro quando o pedido for entregue.</div></div>
   <div class="row g-3" id="grpSinal">
@@ -345,43 +364,86 @@ page_start('Pedidos', 'pedidos');
     <a class="btn btn-outline-primary" id="arteEstudio" href="mockup.php"><i class="bi bi-box" aria-hidden="true"></i> Abrir no estúdio 3D</a>
   </div>
 </div></div></div>
+<script src="assets/seletor.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '0') ?>"></script>
+<script>
+// O quadro ocupa o resto da tela: a página não rola, só os pedidos dentro de cada coluna (e o quadro para os lados)
+(() => {
+  const b = document.querySelector('.board'); if (!b) return;
+  const ajustar = () => {
+    const m = document.querySelector('main');
+    const baixo = m ? parseFloat(getComputedStyle(m).paddingBottom) || 16 : 16;   // espaço de baixo da página (no celular já inclui a barra de abas)
+    const topo = b.getBoundingClientRect().top + window.scrollY;
+    const h = window.innerHeight - topo - baixo - 8;
+    b.style.setProperty('--board-h', Math.max(300, h) + 'px');
+  };
+  ajustar(); addEventListener('resize', ajustar); addEventListener('orientationchange', ajustar); addEventListener('load', ajustar);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(ajustar);
+})();
+</script>
 <script>
 // Produtos do pedido: cada linha é um produto do estoque (sai do estoque na entrega) ou um item avulso
 const PROD = <?= json_encode($produtos, JSON_UNESCAPED_UNICODE) ?>;
+const CLIS = <?= json_encode($clientes, JSON_UNESCAPED_UNICODE) ?>;
 const pRows = document.getElementById('pedRows'), pv = document.getElementById('pValor');
-let auto = true;   // enquanto o valor não for editado à mão, ele acompanha a soma dos itens
+const pDesc = document.getElementById('pDesc'), pTipo = document.getElementById('pDescTipo'), pTotal = document.getElementById('pTotal'), hDesc = document.getElementById('hDesc');
+const fmt = v => Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+let auto = true;   // enquanto o subtotal não for editado à mão, ele acompanha a soma dos itens
 function somarItens() {
   let s = 0;
   pRows.querySelectorAll('.item').forEach(r => { s += (+r.querySelector('[name="q[]"]').value || 0) * (+r.querySelector('[name="v[]"]').value || 0); });
   return s;
 }
-function recalcular() { if (auto && pRows.children.length) pv.value = somarItens().toFixed(2); }
+function descontoReais(sub) {
+  const d = Math.max(0, +pDesc.value || 0);
+  return Math.min(sub, pTipo.value === '%' ? sub * Math.min(d, 100) / 100 : d);
+}
+function totalizar() {
+  const sub = Math.max(0, +pv.value || 0), d = descontoReais(sub);
+  pTotal.textContent = fmt(sub - d);
+  hDesc.textContent = d > 0 ? '(desconto de ' + fmt(d) + ')' : '';
+}
+function recalcular() { if (auto && pRows.children.length) pv.value = somarItens().toFixed(2); totalizar(); }
 function addItem(d = {}) {
   const el = document.createElement('div'); el.className = 'row g-2 border rounded-3 p-2 mb-2 mx-0 item';
-  el.innerHTML = '<div class="col-12"><select class="form-select" name="p[]" aria-label="Produto do estoque"><option value="">Item avulso (não sai do estoque)</option></select><div class="form-text est"></div></div>' +
-    '<div class="col-12"><input class="form-control" name="d[]" placeholder="Descrição do item" aria-label="Descrição do item" maxlength="200"></div>' +
+  el.innerHTML = '<input type="hidden" name="p[]">' +
+    '<div class="col-12 d-flex align-items-center gap-2"><span class="thumb"></span><div class="flex-grow-1 min-w-0"><input class="form-control" name="d[]" placeholder="Descrição do item" aria-label="Descrição do item" maxlength="200"><div class="form-text est mt-0"></div></div></div>' +
     '<div class="col-5"><input class="form-control" name="q[]" type="number" min="1" value="1" aria-label="Quantidade"></div>' +
     '<div class="col-5"><input class="form-control" name="v[]" type="number" min="0" step="0.01" placeholder="Valor unit." aria-label="Valor unitário"></div>' +
     '<div class="col-2 d-flex justify-content-end"><button type="button" class="btn btn-icon" aria-label="Remover item"><i class="bi bi-trash" aria-hidden="true"></i></button></div>';
-  const sel = el.querySelector('select'), est = el.querySelector('.est');
-  PROD.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.nome + ' — ' + fmt(p.valor_venda) + ' (' + p.estoque + ' em estoque)'; sel.append(o); });
-  const dica = () => { const p = PROD.find(x => x.id == sel.value); est.textContent = p ? 'Em estoque agora: ' + p.estoque : ''; };
-  sel.value = d.produto_id ?? '';
+  const prod = PROD.find(x => x.id == d.produto_id) || null;
+  el.querySelector('[name="p[]"]').value = prod ? prod.id : '';
+  el.querySelector('.thumb').innerHTML = prod ? RainhaSel.miniProduto(prod, 48) : '<span class="pt pt-vazio" style="width:48px;height:48px" title="Item avulso"><i class="bi bi-pencil-square"></i></span>';
+  el.querySelector('.est').textContent = prod ? 'Do estoque · em estoque agora: ' + prod.estoque : 'Item avulso (não sai do estoque)';
   el.querySelector('[name="d[]"]').value = d.descricao ?? '';
   el.querySelector('[name="q[]"]').value = d.quantidade ?? 1;
   el.querySelector('[name="v[]"]').value = d.valor_unit ?? '';
-  sel.onchange = () => {
-    const p = PROD.find(x => x.id == sel.value);
-    if (p) { el.querySelector('[name="d[]"]').value = p.nome; el.querySelector('[name="v[]"]').value = p.valor_venda; }
-    dica(); recalcular();
-  };
   el.querySelector('button').onclick = () => { el.remove(); recalcular(); };
   el.oninput = recalcular;
-  pRows.appendChild(el); dica();
+  pRows.appendChild(el);
 }
 function montarItens(itens) { pRows.innerHTML = ''; (itens || []).forEach(addItem); recalcular(); }
+function qtdDoProduto(id) { let n = 0; pRows.querySelectorAll('.item').forEach(r => { if (r.querySelector('[name="p[]"]').value == id) n += +r.querySelector('[name="q[]"]').value || 0; }); return n; }
+function adicionarProduto(p) {   // tocar de novo no mesmo produto soma 1 na quantidade
+  const linha = [...pRows.querySelectorAll('.item')].find(r => r.querySelector('[name="p[]"]').value == p.id);
+  if (linha) { const q = linha.querySelector('[name="q[]"]'); q.value = (+q.value || 0) + 1; }
+  else addItem({produto_id: p.id, descricao: p.nome, quantidade: 1, valor_unit: p.valor_venda});
+  recalcular();
+}
+const modalPed = document.getElementById('mPed'), hostPed = modalPed.querySelector('.modal-content');
+document.getElementById('addPedProd').onclick = () => RainhaSel.escolherProdutos(hostPed, PROD, {qtd: qtdDoProduto, adicionar: adicionarProduto, avulso: () => { addItem(); recalcular(); }});
 document.getElementById('addPedItem').onclick = () => { addItem(); recalcular(); };
-pv.oninput = () => { auto = false; };
+pv.oninput = () => { auto = false; totalizar(); };
+pDesc.oninput = totalizar; pTipo.onchange = totalizar;
+// Cliente: campo que abre a busca com miniaturas
+const oCli = document.getElementById('oCli'), oCliBtn = document.getElementById('oCliBtn');
+function mostrarCliente() {
+  const nome = oCli.value.trim(), c = CLIS.find(x => x.nome.toLowerCase() === nome.toLowerCase());
+  document.getElementById('oCliAv').innerHTML = nome ? RainhaSel.avatar(c || {nome, id: 0}, 40) : '<span class="av av-ini" style="width:40px;height:40px;--h:330"><i class="bi bi-person"></i></span>';
+  document.getElementById('oCliTxt').innerHTML = nome ? '<b></b><small></small>' : '<span class="vazio">Buscar cliente…</span>';
+  if (nome) { document.querySelector('#oCliTxt b').textContent = nome; document.querySelector('#oCliTxt small').textContent = c ? (c.telefone || 'Cliente cadastrado') : 'Sem cadastro'; }
+}
+oCliBtn.onclick = () => RainhaSel.escolherCliente(hostPed, CLIS, oCli.value, c => { oCli.value = c.nome; mostrarCliente(); });
+modalPed.querySelector('form').addEventListener('submit', ev => { if (!oCli.value.trim()) { ev.preventDefault(); oCliBtn.click(); } });
 const CSRF = '<?= csrf() ?>';
 document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
@@ -389,7 +451,6 @@ document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteBaixar').href = ev.relatedTarget.dataset.src + '&baixar=1';
   document.getElementById('arteEstudio').href = 'mockup.php?pedido=' + ((ev.relatedTarget.dataset.src.match(/[?&]id=(\d+)/) || [])[1] || '');
 });
-const fmt = v => Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
 document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   const d = JSON.parse(ev.relatedTarget.dataset.json), box = document.getElementById('pagsLista');
   document.getElementById('mPagsT').textContent = 'Pagamentos de ' + d.cliente;
@@ -410,7 +471,7 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
   document.getElementById('grpSinal').hidden = editando; // sinal só na criação; depois use "Receber pagamento"
   const dj = editando ? JSON.parse(ev.relatedTarget.dataset.json) : {};
   document.getElementById('arteAtual').hidden = !dj.arte_arquivo;
-  setTimeout(() => montarItens(dj.itens));   // depois do preenchimento padrão dos campos
+  setTimeout(() => { montarItens(dj.itens); mostrarCliente(); totalizar(); });   // depois do preenchimento padrão dos campos
 });
 </script>
 <script>

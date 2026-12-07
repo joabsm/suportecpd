@@ -528,14 +528,23 @@ body{background:var(--bg);color:var(--ink);font-family:'Nunito Sans',system-ui,s
 .notas{white-space:pre-wrap;background:#fff7f9;border-radius:10px;padding:10px 12px;font-size:.92rem}
 .req li{list-style:none;margin:.2rem 0}
 @media(max-width:575px){.wrap{padding:12px}.ver{font-size:1.4rem}}
+.cfg-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 16px;padding-bottom:4px;scrollbar-width:thin}
+.cfg-abas a{flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid #f0d6dc;border-radius:99px;background:#fff;color:var(--mut);font-weight:700;font-size:.9rem;text-decoration:none}
+.cfg-abas a.on{background:var(--pri);border-color:var(--pri);color:#fff}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="d-flex align-items-center gap-2 mb-3">
     <a href="index.php" class="btn btn-outline-secondary" aria-label="Voltar ao sistema"><i class="bi bi-arrow-left" aria-hidden="true"></i></a>
-    <h1 class="fs-4 fw-bold m-0">Atualizações do sistema</h1>
+    <h1 class="fs-4 fw-bold m-0">Configurações</h1>
   </div>
+  <nav class="cfg-abas" aria-label="Seções de Configurações">
+    <?php foreach (['configuracoes' => ['sliders', 'Geral'], 'mensagens' => ['chat-dots', 'Mensagens'], 'backup' => ['cloud-arrow-down', 'Backup'], 'atualizar' => ['arrow-repeat', 'Atualizações'], 'conta' => ['person-gear', 'Minha conta']] as $f => [$ico, $txt]): ?>
+      <a href="<?= $f ?>.php"<?= $f === 'atualizar' ? ' class="on" aria-current="page"' : '' ?>><i class="bi bi-<?= $ico ?>" aria-hidden="true"></i><span><?= $txt ?></span></a>
+    <?php endforeach; ?>
+  </nav>
+  <h2 class="fs-4 fw-bold mb-3" style="font-size:1.4rem">Atualizações do sistema</h2>
 
 <?php if ($log): ?>
   <div class="cardx" style="border-color:<?= $log['ok'] ? '#b7e1c8' : '#f3b5ae' ?>" role="status">

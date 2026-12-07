@@ -16,7 +16,8 @@ $tem = config_get($pdo, 'pixabay_key') !== '';
 
 page_start('Configurações', 'configuracoes');
 ?>
-<h1 class="mb-3">Configurações</h1>
+<h1 class="mb-2">Configurações</h1>
+<?php config_abas('configuracoes'); ?>
 <form method="post" class="cardx" style="max-width:560px">
   <?= csrf_field() ?>
   <h2 class="fs-6 fw-bold"><i class="bi bi-images" aria-hidden="true"></i> Busca de fotos na internet <?= $tem ? '<span class="badge text-bg-success">Ativa</span>' : '<span class="badge text-bg-secondary">Desligada</span>' ?></h2>

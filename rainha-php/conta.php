@@ -17,9 +17,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     go('conta.php');
 }
-page_start('Minha conta', 'conta');
+page_start('Minha conta', 'configuracoes');
 ?>
-<h1 class="mb-3">Minha conta</h1>
+<h1 class="mb-2">Configurações</h1>
+<?php config_abas('conta'); ?>
+<h2 class="h4 mb-3">Minha conta</h2>
 <form method="post" class="cardx" style="max-width:420px">
   <?= csrf_field() ?>
   <p class="text-secondary">Logada como <b><?= e($_SESSION['user']['nome']) ?></b></p>

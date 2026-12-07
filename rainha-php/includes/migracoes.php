@@ -109,6 +109,11 @@ function lista_migracoes(): array {
         '2026-12-02_mockups' => ['Criada a tabela da galeria de mockups', function (PDO $pdo) {
             if (!mg_tem_tabela($pdo, 'mockups')) $pdo->exec('CREATE TABLE mockups (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(120) NOT NULL, produto VARCHAR(30) NOT NULL, pedido_id INT NULL, arquivo VARCHAR(80) NOT NULL, arte_arquivo VARCHAR(80) NULL, projeto MEDIUMTEXT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE SET NULL) ENGINE=InnoDB');
         }],
+        '2026-12-08_desconto_foto_metas' => ['Desconto nos pedidos, foto dos clientes e metas semanais/diárias', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'pedidos', 'desconto')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN desconto DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER valor');
+            if (!mg_tem_coluna($pdo, 'clientes', 'foto')) $pdo->exec('ALTER TABLE clientes ADD COLUMN foto VARCHAR(80) NULL');
+            if (!mg_tem_tabela($pdo, 'metas_periodo')) $pdo->exec("CREATE TABLE metas_periodo (tipo ENUM('semana','dia') NOT NULL, chave CHAR(10) NOT NULL, valor_vendas DECIMAL(10,2) NOT NULL, valor_lucro DECIMAL(10,2) NULL, PRIMARY KEY (tipo, chave)) ENGINE=InnoDB");
+        }],
     ];
 }
 

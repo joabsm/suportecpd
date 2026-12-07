@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/layout.php';
+require __DIR__ . '/includes/arte.php';
 
 // Link do Google Maps a partir do texto do endereço
 function maps_url(string $endereco): string { return 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($endereco); }
@@ -9,11 +10,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id = (int)post('id');
     if (post('acao') === 'salvar') {
         if (post('nome') === '') { flash('Informe o nome do cliente.', 'danger'); go('clientes.php'); }
-        $v = [post('nome'), post('telefone'), post('endereco'), post('data_nascimento') ?: null];
-        if ($id) $pdo->prepare('UPDATE clientes SET nome=?, telefone=?, endereco=?, data_nascimento=? WHERE id=?')->execute([...$v, $id]);
-        else $pdo->prepare('INSERT INTO clientes (nome, telefone, endereco, data_nascimento) VALUES (?,?,?,?)')->execute($v);
+        $antiga = null;
+        if ($id) { $q = $pdo->prepare('SELECT foto FROM clientes WHERE id=?'); $q->execute([$id]); $antiga = $q->fetchColumn() ?: null; }
+        $foto = $antiga; $nova = null;
+        try {
+            if (!empty($_FILES['foto']['name'])) { $nova = arte_salvar($_FILES['foto']); $foto = $nova; }
+            elseif ($antiga && post('foto_remover') === '1') $foto = null;
+        } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('clientes.php'); }
+        $v = [post('nome'), post('telefone'), post('endereco'), post('data_nascimento') ?: null, $foto];
+        try {
+            if ($id) $pdo->prepare('UPDATE clientes SET nome=?, telefone=?, endereco=?, data_nascimento=?, foto=? WHERE id=?')->execute([...$v, $id]);
+            else $pdo->prepare('INSERT INTO clientes (nome, telefone, endereco, data_nascimento, foto) VALUES (?,?,?,?,?)')->execute($v);
+        } catch (Throwable $x) { if ($nova) arte_apagar($nova); flash('Não foi possível salvar o cliente.', 'danger'); go('clientes.php'); }
+        if ($antiga && $antiga !== $foto) arte_apagar($antiga);
         flash('Cliente salvo.');
     } elseif (post('acao') === 'excluir') {
+        $q = $pdo->prepare('SELECT foto FROM clientes WHERE id=?'); $q->execute([$id]);
+        arte_apagar($q->fetchColumn() ?: null);
         $pdo->prepare('DELETE FROM clientes WHERE id=?')->execute([$id]);
         flash('Cliente excluído.');
     }
@@ -36,7 +49,7 @@ page_start('Clientes', 'clientes');
   <tbody>
   <?php foreach ($lista as $c):
       $ends = array_values(array_filter(array_map('trim', preg_split('/\R/', (string)$c['endereco'])))); ?>
-    <tr><td data-label="Nome"><b><?= e($c['nome']) ?></b></td><td data-label="Telefone"><?= e($c['telefone']) ?></td><td data-label="Aniversário"><?= dt($c['data_nascimento']) ?></td><td data-label="Endereço">
+    <tr><td data-label="Nome"><span class="d-flex align-items-center gap-2"><?= cli_avatar($c, 40) ?><b><?= e($c['nome']) ?></b></span></td><td data-label="Telefone"><?= e($c['telefone']) ?></td><td data-label="Aniversário"><?= dt($c['data_nascimento']) ?></td><td data-label="Endereço">
         <?php foreach ($ends as $end): $url = maps_url($end);
             $texto = 'Endereço de ' . $c['nome'] . ":\n" . $end . "\nMapa: " . $url . ($c['telefone'] ? "\nTel.: " . $c['telefone'] : ''); ?>
           <div class="mb-1"><?= e($end) ?>
@@ -54,6 +67,10 @@ page_start('Clientes', 'clientes');
 
 <?php modal_head('mCli', 'Novo cliente', 'Editar cliente'); ?>
   <div class="mb-3"><label class="form-label" for="cNome">Nome</label><input class="form-control" id="cNome" name="nome" required></div>
+  <div class="mb-3"><label class="form-label" for="cFoto">Foto de perfil <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
+    <input class="form-control" id="cFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp">
+    <div class="form-text" id="cFotoAtual" hidden>Este cliente já tem foto. Enviar outra substitui a atual.
+      <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="foto_remover" value="1"> Remover a foto atual</label></div></div>
   <div class="mb-3"><label class="form-label" for="cTel">Telefone / WhatsApp</label><input class="form-control" id="cTel" name="telefone" type="tel"></div>
   <div class="mb-3"><label class="form-label" for="cNasc">Data de nascimento</label><input class="form-control" id="cNasc" name="data_nascimento" type="date"></div>
   <fieldset class="border rounded-3 p-2 mb-3">
@@ -116,7 +133,11 @@ document.addEventListener('click', async ev => {
   }
   add.onclick = adicionar;
   [num, comp].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); adicionar(); } }));   // Enter não salva o cliente sem querer
-  modal.addEventListener('show.bs.modal', () => { achado = null; add.disabled = true; info.textContent = PADRAO; });
+  modal.addEventListener('show.bs.modal', ev => {
+    achado = null; add.disabled = true; info.textContent = PADRAO;
+    const b = ev.relatedTarget, d = b && b.dataset.json ? JSON.parse(b.dataset.json) : {};
+    $('cFotoAtual').hidden = !d.foto;
+  });
 })();
 </script>
 <?php page_end();

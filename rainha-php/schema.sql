@@ -27,6 +27,7 @@ CREATE TABLE clientes (
   telefone VARCHAR(30) NULL,
   endereco TEXT NULL,
   data_nascimento DATE NULL,
+  foto VARCHAR(80) NULL,
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -87,7 +88,8 @@ CREATE TABLE pedidos (
   produto_id INT NULL,            -- opcional: produto do estoque vinculado ao pedido
   quantidade INT NOT NULL DEFAULT 1,
   data_entrega DATE NULL,
-  valor DECIMAL(10,2) NOT NULL DEFAULT 0,
+  valor DECIMAL(10,2) NOT NULL DEFAULT 0,       -- total já com o desconto
+  desconto DECIMAL(10,2) NOT NULL DEFAULT 0,    -- desconto dado (R$)
   custo_extra DECIMAL(10,2) NOT NULL DEFAULT 0,  -- insumos, arte etc. (entra no lucro da venda)
   status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue') NOT NULL DEFAULT 'Novo',
   venda_id INT NULL,              -- venda gerada ao marcar como Entregue
@@ -188,6 +190,14 @@ CREATE TABLE metas (
   mes CHAR(7) PRIMARY KEY,
   valor_vendas DECIMAL(10,2) NOT NULL,
   valor_lucro DECIMAL(10,2) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE metas_periodo (
+  tipo ENUM('semana','dia') NOT NULL,
+  chave CHAR(10) NOT NULL,          -- semana: a segunda-feira (AAAA-MM-DD); dia: a data
+  valor_vendas DECIMAL(10,2) NOT NULL,
+  valor_lucro DECIMAL(10,2) NULL,
+  PRIMARY KEY (tipo, chave)
 ) ENGINE=InnoDB;
 
 CREATE TABLE mockups (

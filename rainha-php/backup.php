@@ -17,9 +17,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     go('backup.php');
 }
 $arqs = array_reverse(glob(__DIR__ . '/backups/rainha-backup-*.sql') ?: []);
-page_start('Backup', 'backup');
+page_start('Backup', 'configuracoes');
 ?>
-<h1 class="mb-3">Backup</h1>
+<h1 class="mb-2">Configurações</h1>
+<?php config_abas('backup'); ?>
+<h2 class="h4 mb-3">Backup</h2>
 <div class="row g-3">
   <div class="col-lg-6"><div class="cardx h-100">
     <h2 class="fs-6 fw-bold">Fazer backup agora</h2>

@@ -25,6 +25,8 @@ $cobrar = $pdo->query("SELECT p.id, p.cliente_nome, p.status, c.telefone, p.valo
     WHERE p.valor - COALESCE(g.t, 0) > 0 ORDER BY (p.status = 'Entregue') DESC, p.data_entrega IS NULL, p.data_entrega LIMIT 6")->fetchAll();
 
 try { $meta = meta_resumo($pdo, date('Y-m')); } catch (Throwable) { $meta = null; }   // tabela metas ainda não criada
+$metasCurtas = [];   // metas de hoje e da semana: só aparecem se tiverem sido definidas
+try { foreach (['dia', 'semana'] as $tp) { $r = meta_resumo($pdo, periodo_atual($tp), $tp); if ($r['meta'] !== null) $metasCurtas[] = $r; } } catch (Throwable) { $metasCurtas = []; }
 page_start('Início', 'index');
 ?>
 <h1 class="mb-3">Olá, Rainha!</h1>
@@ -34,7 +36,8 @@ page_start('Início', 'index');
   <?php endforeach; ?>
 </div>
 <div class="row g-3">
-  <?php if ($meta): ?><div class="col-12 col-lg-8"><?= meta_card_html($meta) ?></div><?php endif; ?>
+  <?php foreach ($metasCurtas as $mc): ?><div class="col-12 col-md-6 col-lg-4"><?= meta_card_html($mc) ?></div><?php endforeach; ?>
+  <?php if ($meta): ?><div class="col-12 col-lg-<?= $metasCurtas ? 4 : 8 ?>"><?= meta_card_html($meta) ?></div><?php endif; ?>
   <div class="col-lg-4"><div class="cardx h-100"><h2 class="fs-6 fw-bold"><i class="bi bi-balloon-heart" aria-hidden="true"></i> Aniversariantes (30 dias)</h2>
     <?php foreach ($aniv as $c):
         $tel = preg_replace('/\D/', '', (string)$c['telefone']);
