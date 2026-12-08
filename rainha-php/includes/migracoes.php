@@ -114,6 +114,9 @@ function lista_migracoes(): array {
             if (!mg_tem_coluna($pdo, 'clientes', 'foto')) $pdo->exec('ALTER TABLE clientes ADD COLUMN foto VARCHAR(80) NULL');
             if (!mg_tem_tabela($pdo, 'metas_periodo')) $pdo->exec("CREATE TABLE metas_periodo (tipo ENUM('semana','dia') NOT NULL, chave CHAR(10) NOT NULL, valor_vendas DECIMAL(10,2) NOT NULL, valor_lucro DECIMAL(10,2) NULL, PRIMARY KEY (tipo, chave)) ENGINE=InnoDB");
         }],
+        '2026-12-09_login_lembrar' => ['Criada a tabela do "manter conectado"', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'login_lembrar')) $pdo->exec('CREATE TABLE login_lembrar (seletor CHAR(16) PRIMARY KEY, usuario_id INT NOT NULL, token_hash CHAR(64) NOT NULL, expira DATETIME NOT NULL, INDEX (usuario_id), FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE) ENGINE=InnoDB');
+        }],
     ];
 }
 

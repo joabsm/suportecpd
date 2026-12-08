@@ -28,7 +28,7 @@ page_start('Mensagens', 'configuracoes');
 <h1 class="mb-2">Configurações</h1>
 <?php config_abas('mensagens'); ?>
 <h2 class="h4 mb-3">Mensagens de WhatsApp</h2>
-<p class="text-secondary">Os textos abaixo aparecem nos botões de WhatsApp (pedidos, cobranças e aniversários). Você toca em enviar na própria conversa.</p>
+<p class="text-secondary">Os textos abaixo aparecem nos botões de WhatsApp (pedidos, agradecimento de entrega, cobranças e aniversários). Você toca em enviar na própria conversa.</p>
 <form method="post" class="cardx">
   <?= csrf_field() ?>
   <div class="row g-3 mb-3">

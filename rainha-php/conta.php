@@ -13,6 +13,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     else {
         $pdo->prepare('UPDATE usuarios SET senha_hash=? WHERE id=?')->execute([password_hash($nova, PASSWORD_DEFAULT), $_SESSION['user']['id']]);
         session_regenerate_id(true);
+        $tinhaLembrar = !empty($_COOKIE[LEMBRAR_COOKIE]);
+        lembrar_esquecer($pdo, (int)$_SESSION['user']['id']);   // senha nova: os aparelhos "conectados" precisam entrar de novo
+        if ($tinhaLembrar) { try { lembrar_criar($pdo, (int)$_SESSION['user']['id']); } catch (Throwable) {} }   // este aparelho continua conectado
         flash('Senha alterada.');
     }
     go('conta.php');

@@ -279,7 +279,7 @@ page_start('Pedidos', 'pedidos');
           <div class="dropdown d-inline-block">
             <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i></button>
             <ul class="dropdown-menu dropdown-menu-end">
-              <?php foreach (['confirmacao', 'arte', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
+              <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
                 <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
               <?php endforeach; ?>
             </ul>

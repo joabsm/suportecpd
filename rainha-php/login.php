@@ -37,6 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $_SESSION['user'] = $u;
         $_SESSION['t'] = time();
         $pdo->prepare('DELETE FROM login_falhas WHERE ip=?')->execute([$ip]);
+        try { if (post('lembrar') === '1') lembrar_criar($pdo, $u['id']); else lembrar_esquecer($pdo); } catch (Throwable) {}   // tabela só existe após atualizar o banco
         go('index.php');
     }
 }
@@ -64,11 +65,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <?php if ($primeiro): ?>
     <div class="mb-3"><label class="form-label" for="nome">Seu nome</label><input class="form-control" id="nome" name="nome" required></div>
   <?php endif; ?>
-  <div class="mb-3"><label class="form-label" for="usuario">Usuário</label><input class="form-control" id="usuario" name="usuario" autocomplete="username" required autofocus></div>
+  <div class="mb-3"><label class="form-label" for="usuario">Usuário</label><input class="form-control" id="usuario" name="usuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus></div>
   <div class="mb-3"><label class="form-label" for="senha">Senha<?= $primeiro ? ' (mínimo 8 caracteres)' : '' ?></label><input class="form-control" id="senha" name="senha" type="password" autocomplete="<?= $primeiro ? 'new-password' : 'current-password' ?>" required></div>
   <?php if ($primeiro): ?>
     <div class="mb-3"><label class="form-label" for="senha2">Repita a senha</label><input class="form-control" id="senha2" name="senha2" type="password" autocomplete="new-password" required></div>
   <?php endif; ?>
+  <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="lembrar" name="lembrar" value="1" checked><label class="form-check-label" for="lembrar">Manter conectado neste aparelho <span class="text-secondary">(30 dias)</span></label>
+    <div class="form-text">Use só em aparelho seu. Para o navegador guardar usuário e senha, toque em “Salvar” quando ele perguntar.</div></div>
   <button class="btn btn-primary w-100"><?= $primeiro ? 'Criar conta e entrar' : 'Entrar' ?></button>
 </form>
 <script src="assets/pwa.js"></script>

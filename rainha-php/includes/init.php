@@ -39,8 +39,10 @@ if (PHP_SAPI !== 'cli' && $_SERVER['REQUEST_METHOD'] === 'POST' && !hash_equals(
     exit('Sessão expirada. Volte à página anterior, recarregue e tente de novo.');
 }
 // Login obrigatório (as páginas públicas definem PUBLICA antes de carregar este arquivo)
+require_once __DIR__ . '/lembrar.php';
+if (PHP_SAPI !== 'cli' && empty($_SESSION['user'])) lembrar_restaurar($pdo);   // aparelho com "manter conectado"
 if (!defined('PUBLICA')) {
     if (empty($_SESSION['user'])) go('login.php');
-    if (time() - ($_SESSION['t'] ?? 0) > 7200) { unset($_SESSION['user']); go('login.php'); } // 2h sem uso
+    if (time() - ($_SESSION['t'] ?? 0) > 7200) { unset($_SESSION['user']); if (!lembrar_restaurar($pdo)) go('login.php'); } // 2h sem uso (a menos que o aparelho esteja lembrado)
     $_SESSION['t'] = time();
 }
