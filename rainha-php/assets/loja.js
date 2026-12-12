@@ -150,6 +150,7 @@
       const aberto = cart.some(i => !i.preco); $('rsAviso').textContent = aberto ? 'Itens “a combinar” ficam fora do total: o valor deles é confirmado por nós.' : '';
       const c = $('cupomMsg'); const tem = $('fCupom').value.trim() !== '';
       c.textContent = tem ? j.cupom_msg : ''; c.className = 'form-text ' + (j.cupom_ok ? 'text-success' : 'text-danger');
+      ultimoTotal = j.total; montarPagamento();
     } catch (e) { /* sem conexão agora: os valores finais são conferidos ao enviar */ }
   }
   document.querySelectorAll('input[name="entrega"]').forEach(r => r.addEventListener('change', () => { aplicarEntrega(); cotar(); }));
@@ -157,6 +158,61 @@
   $('fCupom').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnCupom').click(); } });
   $('fCupom').addEventListener('change', () => { $('fCupom').value = $('fCupom').value.trim().toUpperCase(); cotar(); });
   montarEntrega();
+
+  /* ---------- Pagamento por Pix (só aparece se a loja ligou o Pix e se todos os itens têm preço) ---------- */
+  const PX = D.pix || {ativo: false, minimo: 1};
+  let ultimoTotal = 0;
+  const pgtoAtual = () => (document.querySelector('input[name="pgto"]:checked') || {}).value || '';
+  const pixPossivel = () => PX.ativo && cart.length > 0 && cart.every(i => i.preco > 0) && ultimoTotal >= PX.minimo;
+  function montarPagamento() {
+    const ok = pixPossivel();
+    $('grpPgto').hidden = !ok;
+    $('opDepois').hidden = ok && PX.obrigatorio;
+    if (ok) { if (!pgtoAtual() || (PX.obrigatorio && pgtoAtual() === 'Depois')) document.querySelector('input[name="pgto"][value="Pix"]').checked = true; }
+    else document.querySelectorAll('input[name="pgto"]').forEach(r => { r.checked = false; });
+    document.querySelectorAll('#grpPgto .lj-op').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+    const pix = ok && pgtoAtual() === 'Pix';
+    $('grpEmail').hidden = !pix;
+    $('cartEnviar').querySelector('span').textContent = pix ? 'Finalizar e gerar o Pix' : 'Finalizar pedido';
+  }
+  document.querySelectorAll('input[name="pgto"]').forEach(r => r.addEventListener('change', montarPagamento));
+  let vigia = null;
+  const pararVigia = () => { if (vigia) { clearTimeout(vigia); vigia = null; } };
+  function resetPix() {
+    pararVigia();
+    ['okPix', 'okPixErro', 'okPixPago'].forEach(id => { $(id).hidden = true; });
+    $('okPixImg').hidden = true; $('okPixCopia').parentElement.hidden = false; $('okPixInfo').hidden = false; $('okPixLabel').hidden = false;
+  }
+  function pixConfirmado() {   // some o QR Code e mostra a confirmação
+    $('okPixImg').hidden = true; $('okPixCopia').parentElement.hidden = true; $('okPixInfo').hidden = true; $('okPixLabel').hidden = true; $('okPixPago').hidden = false;
+  }
+  function mostrarPix(j, tel) {
+    resetPix();
+    if (j.pix_erro) { $('okPixErro').textContent = j.pix_erro + ' O seu pedido já foi recebido: toque em “Acompanhar meu pedido” para gerar o Pix de novo.'; $('okPixErro').hidden = false; return; }
+    if (!j.pix) return;
+    const px = j.pix;
+    $('okPix').hidden = false; $('okPixCopia').value = px.copia;
+    if (px.img) { $('okPixImg').src = px.img; $('okPixImg').hidden = false; }
+    $('okPixInfo').textContent = 'Abra o app do seu banco, escolha Pix e pague com o QR Code ou com o código copiado.' + (px.expiraTxt ? ' Vale até ' + px.expiraTxt + '.' : '');
+    $('okPixCopiar').onclick = async () => {
+      try { await navigator.clipboard.writeText(px.copia); } catch (e) { $('okPixCopia').select(); try { document.execCommand('copy'); } catch (e2) {} }
+      const b = $('okPixCopiar'); b.innerHTML = '<i class="bi bi-check-lg" aria-hidden="true"></i> Copiado'; setTimeout(() => { b.innerHTML = '<i class="bi bi-clipboard" aria-hidden="true"></i> Copiar'; }, 2000);
+    };
+    vigiar(j.numero, tel, Date.now());
+  }
+  async function vigiar(numero, tel, inicio) {   // pergunta ao servidor (que pergunta ao Mercado Pago) se o Pix já foi pago
+    if ($('paneOk').hidden || Date.now() - inicio > 40 * 60 * 1000) return;
+    try {
+      const fd = new FormData(); fd.set('csrf', D.csrf); fd.set('numero', numero); fd.set('telefone', tel);
+      const r = await fetch('acompanhar.php', {method: 'POST', body: fd, headers: {'Accept': 'text/html'}});
+      if (r.ok) {
+        const s = new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('#resultado [data-pix]'); const st = s ? s.dataset.pix : '';
+        if (st === 'Pago') { pixConfirmado(); return; }
+        if (st && st !== 'Aguardando') { $('okPixInfo').textContent = 'Este Pix não está mais valendo. Toque em “Acompanhar meu pedido” para gerar um novo.'; return; }
+      }
+    } catch (e) { /* sem conexão agora: tenta de novo */ }
+    vigia = setTimeout(() => vigiar(numero, tel, inicio), 8000);
+  }
 
   const passo = p => {   // 'itens' | 'dados' | 'ok'
     $('paneItens').hidden = p !== 'itens'; $('paneDados').hidden = p !== 'dados'; $('paneOk').hidden = p !== 'ok';
@@ -181,6 +237,7 @@
     if (nome.split(' ').length < 2 || nome.length < 5) { erro($('cartErro'), 'Informe seu nome completo (nome e sobrenome).'); $('fNome').focus(); return; }
     if (dig.length < 10 || dig.length > 13) { erro($('cartErro'), 'Informe o telefone com DDD, por exemplo (98) 91234-5678.'); $('fTel').focus(); return; }
     if (entregaAtual() === 'Delivery' && end.length < 10) { erro($('cartErro'), 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).'); $('fEnd').focus(); return; }
+    if (!$('grpPgto').hidden && pgtoAtual() === 'Pix' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test($('fEmail').value.trim())) { erro($('cartErro'), 'Informe um e-mail válido. O Mercado Pago exige o e-mail para gerar o Pix.'); $('fEmail').focus(); return; }
     const fd = new FormData($('paneDados'));
     fd.set('csrf', D.csrf);
     fd.set('itens', JSON.stringify(cart.map(i => ({id: i.pid, nome: i.nome, qtd: i.qtd, obs: i.obs}))));
@@ -197,11 +254,11 @@
       $('okAcompanhar').href = 'acompanhar.php?n=' + j.numero;
       const z = $('okZap'); z.hidden = !j.whats; if (j.whats) z.href = j.whats;
       try { const lista = JSON.parse(localStorage.getItem('rainha_pedidos') || '[]').filter(x => x.n !== j.numero); lista.unshift({n: j.numero, t: tel}); localStorage.setItem('rainha_pedidos', JSON.stringify(lista.slice(0, 5))); } catch (e) {}
-      cart = []; enviado = true; renderCart(); passo('ok');
+      cart = []; enviado = true; renderCart(); passo('ok'); mostrarPix(j, tel);
     } catch (e) { erro($('cartErro'), e.message); }
     finally { enviando = false; btn.disabled = false; btn.querySelector('span').textContent = txt; }
   };
-  $('mCarrinho').addEventListener('hidden.bs.modal', () => { if (!$('paneOk').hidden) { passo('itens'); $('paneDados').reset(); enviado = false; } });
+  $('mCarrinho').addEventListener('hidden.bs.modal', () => { if (!$('paneOk').hidden) { pararVigia(); passo('itens'); $('paneDados').reset(); resetPix(); montarPagamento(); enviado = false; } });
 
   window.addEventListener('beforeunload', e => { if (cart.length && !enviado) { e.preventDefault(); e.returnValue = ''; } });
   renderCart();

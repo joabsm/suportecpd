@@ -81,3 +81,8 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .lj-arte-img{display:block;width:100%;padding:0;border:1px solid var(--bd);border-radius:12px;background:#fff;overflow:hidden;cursor:zoom-in}
 .lj-arte-img img{display:block;width:100%;max-height:340px;object-fit:contain;background:#fff}
+
+/* Pix na loja */
+.lj-pix{background:#fff;border:2px solid var(--pri);border-radius:14px;padding:14px}
+.lj-pix-qr{width:100%;max-width:240px;height:auto;background:#fff;padding:8px;border:1px solid var(--bd);border-radius:12px}
+.lj-pix input[readonly],.lj-pix-cod{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;min-width:0}

@@ -8,6 +8,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && empty($_POST) && empty($_FI
 }
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
+require __DIR__ . '/includes/mercadopago.php';
 
 try { $ativa = loja_ativa($pdo); $loja = config_wa($pdo)['loja']; }
 catch (Throwable) { $ativa = false; $loja = 'Rainha dos Personalizados'; }   // banco ainda sem atualização
@@ -51,6 +52,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (strlen($dig) < 10 || strlen($dig) > 13) $resp(false, 'Informe o telefone com DDD, por exemplo (98) 91234-5678.');
     if ($delivery && mb_strlen($endereco) < 10) $resp(false, 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).');
     if (!$delivery) $endereco = '';
+    // Pagamento: "Pix" (pagar agora) ou "Depois" (combinar com a loja). O Pix só vale se estiver ligado e se todos os itens têm preço.
+    $cfgPix = mp_cfg($pdo);
+    $semPreco = false; foreach ($q['itens'] as $it) if ($it['unit'] <= 0) $semPreco = true;
+    $pixPossivel = $cfgPix['pronto'] && !$semPreco && $q['total'] >= PIX_MINIMO;
+    $pgto = post('pgto') === 'Pix' ? 'Pix' : 'Depois';
+    $email = mb_strtolower(trim(mb_substr(post('email'), 0, 120)));
+    if ($pgto === 'Pix' && !$pixPossivel) $resp(false, 'O pagamento por Pix não está disponível para este pedido. Escolha pagar depois ou fale com a loja.');
+    if ($pgto !== 'Pix' && $pixPossivel && $cfgPix['obrigatorio']) $resp(false, 'Para finalizar, escolha pagar com Pix.');
+    if ($pgto === 'Pix' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $resp(false, 'Informe um e-mail válido. O Mercado Pago exige o e-mail para gerar o Pix.');
+    $pgtoGravar = $cfgPix['pronto'] ? $pgto : null;   // sem Pix ligado, o pedido segue como sempre
+    if ($pgto !== 'Pix') $email = '';
     $d = DateTime::createFromFormat('Y-m-d', $data);
     $data = ($d && $d->format('Y-m-d') === $data && $data >= date('Y-m-d')) ? $data : null;
 
@@ -65,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $it['arte'] = $arte; $itens[] = $it;
         $linhas[] = '• ' . $it['qtd'] . '× ' . $it['nome'] . ($it['unit'] > 0 ? '' : ' (valor a combinar)') . ($it['obs'] !== '' ? "\n   Personalização: " . $it['obs'] : '') . ($arte ? "\n   (cliente enviou arte)" : '');
     }
-    $extra = ($delivery ? 'Entrega: DELIVERY' . ($q['frete'] > 0 ? ' (frete ' . brl($q['frete']) . ')' : ' (frete grátis)') : 'Entrega: RETIRADA na loja')
+    $extra = ($pgtoGravar === 'Pix' ? "Pagamento: PIX pelo site (Mercado Pago)\n" : '') . ($delivery ? 'Entrega: DELIVERY' . ($q['frete'] > 0 ? ' (frete ' . brl($q['frete']) . ')' : ' (frete grátis)') : 'Entrega: RETIRADA na loja')
         . ($q['cupom_ok'] ? "\nCupom " . $q['cupom']['codigo'] . ': -' . brl($q['desconto']) : '');
     $desc = "Pedido feito pelo site\n" . implode("\n", $linhas) . ($obs !== '' ? "\nObservações: $obs" : '') . "\n" . $extra . ($delivery ? "\nEndereço: $endereco" : '');
     $pdo->beginTransaction();
@@ -86,8 +98,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $u->execute([(int)$q['cupom']['id']]);
             if ($u->rowCount() !== 1) throw new RuntimeException('O cupom acabou de esgotar. Remova o cupom para continuar.');
         }
-        $pdo->prepare("INSERT INTO pedidos (cliente_id, cliente_nome, descricao, data_entrega, valor, desconto, origem, telefone_contato, endereco_entrega, entrega_tipo) VALUES (?,?,?,?,?,?,'Site',?,?,?)")
-            ->execute([$cid, $nome, $desc, $data, $q['total'], $q['desconto'], mb_substr($telefone, 0, 30), $endereco !== '' ? $endereco : null, $delivery ? 'Delivery' : 'Retirada']);
+        $pdo->prepare("INSERT INTO pedidos (cliente_id, cliente_nome, descricao, data_entrega, valor, desconto, origem, telefone_contato, endereco_entrega, entrega_tipo, email_contato, pgto_forma) VALUES (?,?,?,?,?,?,'Site',?,?,?,?,?)")
+            ->execute([$cid, $nome, $desc, $data, $q['total'], $q['desconto'], mb_substr($telefone, 0, 30), $endereco !== '' ? $endereco : null, $delivery ? 'Delivery' : 'Retirada', $email !== '' ? $email : null, $pgtoGravar]);
         $numero = (int)$pdo->lastInsertId();
         $ii = $pdo->prepare('INSERT INTO pedido_itens (pedido_id, produto_id, descricao, quantidade, valor_unit) VALUES (?,?,?,?,?)');
         $ia = $pdo->prepare('INSERT INTO pedido_artes (pedido_id, arquivo, rotulo) VALUES (?,?,?)');
@@ -105,13 +117,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     loja_limite_marcar($pdo, 'pedido');
     $zapTxt = "Olá! Acabei de fazer o pedido nº $numero na loja online (" . $nome . "). Podem confirmar?";
-    $resp(true, 'Pedido recebido!', ['numero' => $numero, 'total' => $q['total'], 'whats' => loja_whats_link($pdo, $zapTxt)]);
+    $mais = ['numero' => $numero, 'total' => $q['total'], 'whats' => loja_whats_link($pdo, $zapTxt)];
+    if ($pgtoGravar === 'Pix') {   // gera o Pix agora; se o Mercado Pago falhar, o pedido já está salvo e a cliente pode gerar de novo no acompanhamento
+        $g = mp_criar_pix($pdo, $numero);
+        if ($g['ok']) $mais['pix'] = pix_para_json($g['pix']);
+        else $mais['pix_erro'] = (string)$g['erro'];
+    }
+    $resp(true, 'Pedido recebido!', $mais);
 }
 
 /* ---------- Página ---------- */
 $produtos = $ativa ? loja_produtos($pdo) : [];
 $cfgE = loja_entrega_cfg($pdo);
+$cfgPixP = $ativa ? mp_cfg($pdo) : ['pronto' => false, 'obrigatorio' => false];
 $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS,
+  'pix' => ['ativo' => (bool)$cfgPixP['pronto'], 'obrigatorio' => (bool)$cfgPixP['obrigatorio'], 'minimo' => PIX_MINIMO],
   'entrega' => ['retirada' => $cfgE['retirada'], 'delivery' => $cfgE['delivery'], 'frete' => $cfgE['frete'], 'gratis' => $cfgE['gratis'], 'infoRetirada' => $cfgE['info_retirada'], 'infoDelivery' => $cfgE['info_delivery']],
   'produtos' => array_map(fn($p) => [
     'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => preco_loja($p)['preco'], 'de' => preco_loja($p)['de'], 'ate' => preco_loja($p)['ate'],
@@ -183,7 +203,7 @@ loja_cabecalho($ativa ? 'loja' : '');
   </section>
 
   <footer class="lj-rodape">
-    <p class="mb-1">Os valores são confirmados pela <?= e($loja) ?> depois do pedido. Você não paga nada agora.</p>
+    <p class="mb-1"><?= $cfgPixP['pronto'] ? 'Você pode pagar na hora com Pix ou combinar o pagamento depois. Itens “a combinar” têm o valor confirmado pela ' . e($loja) . '.' : 'Os valores são confirmados pela ' . e($loja) . ' depois do pedido. Você não paga nada agora.' ?></p>
     <?php if ($zapLoja !== ''): ?><a href="<?= e(wa_link($zapLoja, 'Olá! Tenho uma dúvida sobre os produtos.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Dúvidas? Fale pelo WhatsApp</a><?php endif; ?>
   </footer>
 
@@ -203,7 +223,7 @@ loja_cabecalho($ativa ? 'loja' : '');
               <div class="lj-det-texto" id="dtDetalhes" hidden></div>
               <ul class="lj-det-pontos list-unstyled small text-secondary mt-3 mb-0">
                 <li><i class="bi bi-brush" aria-hidden="true"></i> Personalizado do seu jeito: nome, tema, frase ou a sua própria arte.</li>
-                <li><i class="bi bi-cash-coin" aria-hidden="true"></i> Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.</li>
+                <li><i class="bi bi-cash-coin" aria-hidden="true"></i> <?= $cfgPixP['pronto'] ? 'Pague na hora com Pix ou combine o pagamento depois.' : 'Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.' ?></li>
               </ul>
             </div>
           </div>
@@ -280,6 +300,14 @@ loja_cabecalho($ativa ? 'loja' : '');
             <div class="mb-3" id="grpEnd"><label class="form-label" for="fEnd">Endereço para entrega <span class="text-danger" aria-hidden="true">*</span></label><textarea class="form-control" id="fEnd" name="endereco" rows="3" maxlength="400" autocomplete="street-address" placeholder="Rua, número, bairro, cidade e ponto de referência" required></textarea></div>
             <div class="mb-3"><label class="form-label" for="fData">Para quando você precisa? <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="fData" name="data_desejada" type="date"></div>
             <div class="mb-3"><label class="form-label" for="fObs">Observações <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="fObs" name="obs" rows="2" maxlength="500"></textarea></div>
+            <fieldset class="mb-3" id="grpPgto" hidden>
+              <legend class="form-label fs-6">Como você quer pagar? <span class="text-danger" aria-hidden="true">*</span></legend>
+              <div class="d-grid gap-2" id="pgtoOpcoes">
+                <label class="lj-op" id="opPix"><input class="form-check-input" type="radio" name="pgto" value="Pix"><span><b><i class="bi bi-qr-code" aria-hidden="true"></i> Pagar agora com Pix</b><small class="d-block text-secondary">Aparece o QR Code e a confirmação é automática</small></span></label>
+                <label class="lj-op" id="opDepois"><input class="form-check-input" type="radio" name="pgto" value="Depois"><span><b><i class="bi bi-chat-heart" aria-hidden="true"></i> Combinar o pagamento depois</b><small class="d-block text-secondary">Confirmamos o pedido com você e combinamos o pagamento</small></span></label>
+              </div>
+            </fieldset>
+            <div class="mb-3" id="grpEmail" hidden><label class="form-label" for="fEmail">E-mail <span class="text-danger" aria-hidden="true">*</span></label><input class="form-control" id="fEmail" name="email" type="email" inputmode="email" autocomplete="email" maxlength="120" placeholder="voce@exemplo.com"><div class="form-text">O Mercado Pago exige o e-mail para gerar o Pix.</div></div>
             <div class="mb-3"><label class="form-label" for="fCupom">Cupom de desconto <span class="text-secondary fw-normal">(opcional)</span></label>
               <div class="input-group"><input class="form-control text-uppercase" id="fCupom" name="cupom" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn btn-outline-primary" type="button" id="btnCupom">Aplicar</button></div>
               <div class="form-text" id="cupomMsg" role="status"></div></div>
@@ -299,6 +327,15 @@ loja_cabecalho($ativa ? 'loja' : '');
             <p class="mb-1">O número do seu pedido é</p>
             <div class="lj-numero" id="okNumero">#0</div>
             <div class="fw-bold mt-1" id="okTotal"></div>
+            <div class="lj-pix text-start mt-3" id="okPix" hidden>
+              <h4 class="fs-6 fw-bold mb-2"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento por Pix</h4>
+              <div class="text-center"><img id="okPixImg" class="lj-pix-qr" alt="QR Code do Pix" hidden></div>
+              <label class="form-label small mt-2 mb-1" for="okPixCopia" id="okPixLabel">Pix copia e cola</label>
+              <div class="input-group"><input class="form-control" id="okPixCopia" readonly><button type="button" class="btn btn-primary" id="okPixCopiar"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar</button></div>
+              <div class="form-text" id="okPixInfo">Abra o app do seu banco, escolha Pix e pague com o QR Code ou com o código copiado.</div>
+              <div class="alert alert-success mt-2 mb-0" id="okPixPago" role="status" hidden><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <b>Pagamento confirmado!</b> Obrigada.</div>
+            </div>
+            <div class="alert alert-warning text-start small mt-3 mb-0" id="okPixErro" role="alert" hidden></div>
             <p class="text-secondary small mt-2">Guarde este número. Com ele e o seu telefone você acompanha cada etapa do pedido.</p>
             <div class="d-grid gap-2 mt-3">
               <a class="btn btn-primary" id="okAcompanhar" href="acompanhar.php"><i class="bi bi-search" aria-hidden="true"></i> Acompanhar meu pedido</a>

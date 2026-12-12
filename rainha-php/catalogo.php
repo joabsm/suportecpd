@@ -5,6 +5,7 @@ require __DIR__ . '/includes/layout.php';
 
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
+require __DIR__ . '/includes/mercadopago.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (post('acao') === 'publicar') {
@@ -68,6 +69,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (post('acao') === 'cupom_ativo') {
         $pdo->prepare('UPDATE loja_cupons SET ativo=? WHERE id=?')->execute([post('ativo') === '1' ? 1 : 0, (int)post('id')]);
         flash(post('ativo') === '1' ? 'Cupom ligado.' : 'Cupom desligado.'); go('catalogo.php#cupons');
+    } elseif (post('acao') === 'pix_salvar') {
+        $t = preg_replace('/\s+/', '', post('mp_token'));
+        if (post('mp_remover') === '1') { config_set($pdo, 'mp_token', ''); config_set($pdo, 'pix_ativo', '0'); flash('Access Token removido e Pix desligado.'); go('catalogo.php#pagamento'); }
+        if ($t !== '' && !preg_match('/^(APP_USR|TEST)-[A-Za-z0-9_-]{20,250}$/', $t)) { flash('Esse Access Token parece incompleto ou errado. Ele começa com APP_USR- (ou TEST-). Copie de novo, inteiro, em Credenciais no painel do Mercado Pago.', 'danger'); go('catalogo.php#pagamento'); }
+        if ($t !== '') config_set($pdo, 'mp_token', $t);
+        $val = (int)post('pix_validade'); if (!isset(PIX_VALIDADES[$val])) $val = 60;
+        config_set($pdo, 'pix_validade', (string)$val);
+        config_set($pdo, 'pix_obrigatorio', post('pix_obrigatorio') === '1' ? '1' : '0');
+        $quer = post('pix_ativo') === '1';
+        $tem = mp_token($pdo) !== '';
+        config_set($pdo, 'pix_ativo', $quer && $tem ? '1' : '0');
+        if ($quer && !$tem) flash('Cole o Access Token do Mercado Pago para ligar o Pix.', 'danger');
+        elseif ($quer) flash('Pix ligado. Use “Testar conexão” para conferir.');
+        else flash('Configuração do Pix salva (Pix desligado na loja).');
+        go('catalogo.php#pagamento');
+    } elseif (post('acao') === 'pix_testar') {
+        $r = mp_testar($pdo); flash($r['msg'], $r['ok'] ? 'success' : 'danger'); go('catalogo.php#pagamento');
     } elseif (post('acao') === 'cupom_excluir') {
         $pdo->prepare('DELETE FROM loja_cupons WHERE id=?')->execute([(int)post('id')]);
         flash('Cupom excluído.'); go('catalogo.php#cupons');
@@ -81,6 +99,9 @@ try { $cupons = $pdo->query('SELECT * FROM loja_cupons ORDER BY ativo DESC, id D
 $hoje = date('Y-m-d');
 $pushSup = wp_suporte(); $pushInsc = 0; $pushUlt = '';
 try { $pushInsc = (int)$pdo->query('SELECT COUNT(*) FROM push_inscricoes')->fetchColumn(); $pushUlt = config_get($pdo, 'push_ultimo'); } catch (Throwable) {}
+$mpc = mp_cfg($pdo); $mpTok = mp_token($pdo); $pixUlt = config_get($pdo, 'pix_ultimo');
+$pixAguard = 0; $pixPagos = 0;
+try { $pixAguard = (int)$pdo->query("SELECT COUNT(*) FROM pedido_pix WHERE status='Aguardando'")->fetchColumn(); $pixPagos = (int)$pdo->query("SELECT COUNT(*) FROM pedido_pix WHERE status='Pago'")->fetchColumn(); } catch (Throwable) {}
 $emPromo = array_filter($todos, fn($p) => preco_loja($p, $hoje)['de'] !== null);
 $lista = array_values(array_filter($todos, fn($p) => (int)$p['no_catalogo'] === 1));
 $loja = config_wa($pdo)['loja'];
@@ -96,7 +117,7 @@ page_start('Minha loja', 'catalogo');
 <h1 class="mb-2">Minha loja</h1>
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Seções da loja">
   <a class="btn btn-sm btn-outline-primary" href="#hLoja">Loja</a><a class="btn btn-sm btn-outline-primary" href="#entrega">Entrega e frete</a>
-  <a class="btn btn-sm btn-outline-primary" href="#promocoes">Promoções</a><a class="btn btn-sm btn-outline-primary" href="#cupons">Cupons</a>
+  <a class="btn btn-sm btn-outline-primary" href="#promocoes">Promoções</a><a class="btn btn-sm btn-outline-primary" href="#cupons">Cupons</a><a class="btn btn-sm btn-outline-primary" href="#pagamento">Pagamento (Pix)</a>
   <a class="btn btn-sm btn-outline-primary" href="#hPub">Produtos</a><a class="btn btn-sm btn-outline-primary" href="#hImg">Imagem do catálogo</a>
 </nav>
 
@@ -196,6 +217,39 @@ page_start('Minha loja', 'catalogo');
     <?php endforeach; ?>
     </tbody></table></div>
   <?php else: ?><p class="text-secondary small mb-0">Nenhum cupom criado ainda.</p><?php endif; ?>
+</section>
+
+<section class="cardx mb-3" id="pagamento" aria-labelledby="hPag">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
+    <h2 class="fs-5 fw-bold mb-0" id="hPag"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento por Pix (Mercado Pago)
+      <?php if ($mpc['pronto']): ?><span class="badge text-bg-success ms-1">Ligado</span><?php elseif (!$mpc['curl']): ?><span class="badge text-bg-danger ms-1">cURL desligado no servidor</span><?php elseif (!$mpc['token']): ?><span class="badge text-bg-warning ms-1">Falta o Access Token</span><?php else: ?><span class="badge text-bg-secondary ms-1">Desligado</span><?php endif; ?></h2>
+    <?php if ($pixAguard || $pixPagos): ?><span class="small text-secondary"><?= $pixPagos ?> Pix pago(s) · <?= $pixAguard ?> aguardando</span><?php endif; ?>
+  </div>
+  <p class="text-secondary small mb-3">Com o Pix ligado, o cliente pode escolher <b>pagar agora</b> ao finalizar o pedido: aparece o QR Code e o “copia e cola”, e o pagamento é confirmado sozinho (o pedido ganha o selo <b>Pago</b> e o valor entra nos pagamentos do pedido). O dinheiro cai direto na sua conta do Mercado Pago. Se o cliente preferir, ele ainda pode combinar o pagamento depois.</p>
+  <form method="post" class="row g-3">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="pix_salvar">
+    <div class="col-12 col-md-6">
+      <label class="form-label mb-1" for="mpToken">Access Token de produção do Mercado Pago</label>
+      <input class="form-control" id="mpToken" name="mp_token" type="password" autocomplete="new-password" spellcheck="false" placeholder="<?= $mpTok !== '' ? 'Já salvo (termina em ' . e(substr($mpTok, -4)) . '). Cole outro só para trocar.' : 'APP_USR-...' ?>">
+      <div class="form-text">No painel do Mercado Pago: Suas integrações → sua aplicação → Credenciais de produção → Access Token. Fica guardado só no banco deste sistema e nunca aparece na tela. Para testes, use o Access Token de teste.</div>
+      <?php if ($mpTok !== ''): ?><div class="form-check mt-1"><input class="form-check-input" type="checkbox" id="mpRem" name="mp_remover" value="1"><label class="form-check-label small" for="mpRem">Remover o Access Token e desligar o Pix</label></div><?php endif; ?>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="pixAtivo" name="pix_ativo" value="1"<?= $mpc['ativo'] ? ' checked' : '' ?>><label class="form-check-label" for="pixAtivo">Oferecer Pix na loja</label></div>
+      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="pixObr" name="pix_obrigatorio" value="1"<?= $mpc['obrigatorio'] ? ' checked' : '' ?>><label class="form-check-label" for="pixObr">Exigir pagamento por Pix</label></div>
+      <div class="form-text">Se ligado, o cliente só finaliza pagando com Pix. Pedidos com item “a combinar” (sem preço) continuam sendo combinados depois.</div>
+      <label class="form-label small mt-2 mb-1" for="pixVal">O Pix vale por</label>
+      <select class="form-select" id="pixVal" name="pix_validade" style="max-width:220px"><?php foreach (PIX_VALIDADES as $m => $rot): ?><option value="<?= $m ?>"<?= $mpc['validade'] === $m ? ' selected' : '' ?>><?= e($rot) ?></option><?php endforeach; ?></select>
+    </div>
+    <div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary">Salvar Pix</button></div>
+  </form>
+  <form method="post" class="mt-2"><?= csrf_field() ?><input type="hidden" name="acao" value="pix_testar"><button class="btn btn-outline-primary btn-sm"<?= $mpc['token'] ? '' : ' disabled' ?>><i class="bi bi-plug" aria-hidden="true"></i> Testar conexão com o Mercado Pago</button></form>
+  <?php if ($pixUlt !== ''): ?><div class="small mt-3 text-secondary"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> <b>Último problema registrado:</b> <?= e($pixUlt) ?></div><?php endif; ?>
+  <details class="small mt-3"><summary>Aviso automático de pagamento (opcional)</summary>
+    <p class="text-secondary mt-2 mb-1">Sem configurar nada, o sistema já confere o Pix sozinho: quando o cliente olha o pedido e quando você abre <a href="pedidos.php">Pedidos</a>. Em hospedagem que aceita chamadas externas, você pode pedir ao Mercado Pago para avisar na hora: no painel, em Webhooks, use o evento <b>Order</b> e este endereço (precisa ser HTTPS):</p>
+    <code class="user-select-all"><?= e(loja_url('mp_webhook.php')) ?></code>
+    <p class="text-secondary mt-2 mb-0">Hospedagens gratuitas como o InfinityFree bloqueiam esse tipo de aviso. Nelas, use só a conferência automática.</p>
+  </details>
 </section>
 
 <section class="mb-4" aria-labelledby="hPub">

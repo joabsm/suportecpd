@@ -113,6 +113,9 @@ CREATE TABLE pedidos (
   endereco_entrega TEXT NULL,
   entrega_tipo VARCHAR(10) NULL,                  -- 'Retirada' ou 'Delivery' (pedidos da loja online)
   arte_visao VARCHAR(12) NOT NULL DEFAULT 'foto', -- como o cliente vê a arte: 'foto' = só a imagem; caneca/copo/garrafa/termico = em 3D
+  email_contato VARCHAR(120) NULL,                -- e-mail informado na loja (o Mercado Pago exige para gerar o Pix)
+  pgto_forma VARCHAR(10) NULL,                    -- 'Pix' (pagar agora, pela loja) ou 'Depois' (combinar o pagamento)
+  pgto_status VARCHAR(12) NULL,                   -- situação do Pix mais recente: Aguardando, Pago, Expirado, Recusado, Cancelado, Erro
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
@@ -151,6 +154,24 @@ CREATE TABLE push_inscricoes (
   auth VARCHAR(60) NOT NULL,
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_push (pedido_id, endpoint_hash),
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE pedido_pix (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  mp_order VARCHAR(40) NOT NULL,                 -- número da order no Mercado Pago (ORD...)
+  valor DECIMAL(10,2) NOT NULL,
+  status VARCHAR(12) NOT NULL DEFAULT 'Aguardando',   -- Aguardando, Pago, Expirado, Recusado, Cancelado
+  qr TEXT NULL,                                  -- Pix "copia e cola"
+  qr_img MEDIUMTEXT NULL,                        -- imagem do QR Code (base64)
+  url VARCHAR(300) NULL,                         -- página do Mercado Pago com o Pix
+  expira DATETIME NULL,
+  checado DATETIME NULL,                         -- última vez que o sistema perguntou ao Mercado Pago
+  pago_em DATETIME NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_pix_order (mp_order),
+  KEY idx_pix_pedido (pedido_id),
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 

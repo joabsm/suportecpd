@@ -4,11 +4,12 @@ define('PUBLICA', 1);
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
+require __DIR__ . '/includes/mercadopago.php';
 
 $loja = 'Rainha dos Personalizados';
 $numero = (int)($_POST['numero'] ?? $_GET['n'] ?? 0);
 $tel = post('telefone');
-$erro = ''; $okMsg = ''; $o = null; $itens = [];
+$erro = ''; $okMsg = ''; $o = null; $itens = []; $px = null; $pixMsg = ''; $pixErro = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
@@ -18,17 +19,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($numero < 1 || strlen(so_digitos($tel)) < 8) {
             $erro = 'Informe o número do pedido e o telefone que você usou ao fazer o pedido.';
         } else {
-            $s = $pdo->prepare("SELECT p.id, p.cliente_nome, p.status, p.valor, p.desconto, p.data_entrega, p.criado_em, p.telefone_contato, p.entrega_tipo, p.arte_arquivo, p.arte_status, p.arte_visao, c.telefone AS tel_cliente,
+            $s = $pdo->prepare("SELECT p.id, p.cliente_nome, p.status, p.valor, p.desconto, p.data_entrega, p.criado_em, p.telefone_contato, p.entrega_tipo, p.arte_arquivo, p.arte_status, p.arte_visao, p.pgto_forma, p.pgto_status, c.telefone AS tel_cliente,
                 COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
                 FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id WHERE p.id = ?");
             $s->execute([$numero]);
             $r = $s->fetch();
             if ($r && (tel_confere($tel, (string)$r['telefone_contato']) || tel_confere($tel, (string)$r['tel_cliente']))) {
+                if ($r['pgto_forma'] === 'Pix') {   // Pix: confere no Mercado Pago (no máximo a cada 10 s) ou gera um novo, e lê de novo o pedido
+                    try {
+                        if (post('acao') === 'novo_pix' && $r['pgto_status'] !== 'Pago') {
+                            if (loja_limite_estourou($pdo, 'pix', 8, 60)) $pixErro = 'Você pediu muitos Pix em pouco tempo. Aguarde alguns minutos ou fale conosco pelo WhatsApp.';
+                            else { loja_limite_marcar($pdo, 'pix'); $g = mp_novo_pix($pdo, $numero); if ($g['ok']) $pixMsg = 'Pronto! Este é o seu Pix.'; else $pixErro = (string)$g['erro']; }
+                        } elseif ($r['pgto_status'] === 'Aguardando') mp_conferir_pedido($pdo, $numero);
+                        $s->execute([$numero]); $r = $s->fetch();
+                    } catch (Throwable) { /* o acompanhamento continua funcionando sem o Pix */ }
+                }
                 if (post('acao') === 'aprovar' && $r['arte_arquivo'] && $r['arte_status'] === 'Enviada') {   // a cliente aprova a arte
                     $pdo->prepare("UPDATE pedidos SET arte_status='Aprovada' WHERE id=? AND arte_status='Enviada'")->execute([$numero]);
                     $r['arte_status'] = 'Aprovada'; $okMsg = 'Arte aprovada! Obrigada. Já podemos seguir com a produção.';
                 }
                 $o = $r;
+                if ($r['pgto_forma'] === 'Pix') { try { $px = pix_do_pedido($pdo, $numero); } catch (Throwable) { $px = null; } }
                 $q = $pdo->prepare('SELECT descricao, quantidade, valor_unit FROM pedido_itens WHERE pedido_id=? ORDER BY id');
                 $q->execute([$numero]);
                 $itens = $q->fetchAll();
@@ -96,6 +107,35 @@ loja_cabecalho('acompanhar');
     </dl>
     <?php if ($zapLoja !== ''): ?><a class="btn btn-success w-100 mt-3" href="<?= e(wa_link($zapLoja, 'Olá! Gostaria de falar sobre o meu pedido nº ' . (int)$o['id'] . '.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Falar sobre este pedido</a><?php endif; ?>
   </section>
+  <?php if ($o['pgto_forma'] === 'Pix'):
+      $stPix = $px ? ($px['status'] === 'Aguardando' && pix_vencido($px) ? 'Expirado' : $px['status']) : ((string)$o['pgto_status'] ?: 'Erro');
+      $corPix = $stPix === 'Pago' ? 'success' : ($stPix === 'Aguardando' ? 'warning' : 'secondary');
+      $imgPix = $px ? pix_img_src($px) : '';
+  ?>
+  <section class="cardx mt-3" id="secPix" aria-labelledby="hPix" data-pix="<?= e($stPix) ?>">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h3 class="fs-6 fw-bold mb-0" id="hPix"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento por Pix</h3>
+      <span class="badge text-bg-<?= $corPix ?>"><?= e(PIX_ROTULO[$stPix] ?? $stPix) ?></span>
+    </div>
+    <?php if ($pixMsg): ?><div class="alert alert-success py-2" role="status"><?= e($pixMsg) ?></div><?php endif; ?>
+    <?php if ($pixErro): ?><div class="alert alert-danger py-2" role="alert"><?= e($pixErro) ?></div><?php endif; ?>
+    <?php if ($stPix === 'Pago'): ?>
+      <p class="mb-0"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i> <b>Pagamento confirmado!</b> Recebemos o seu Pix<?= $px ? ' de ' . brl($px['valor']) : '' ?><?= $px && $px['pago_em'] ? ' em ' . date('d/m/Y', strtotime((string)$px['pago_em'])) . ' às ' . date('H:i', strtotime((string)$px['pago_em'])) : '' ?>. Obrigada!</p>
+    <?php elseif ($stPix === 'Aguardando' && $px): ?>
+      <p class="small text-secondary mb-2">Abra o app do seu banco, escolha <b>Pix</b> e pague de <b><?= brl($px['valor']) ?></b> com o QR Code ou com o código copiado. Vale até <b><?= date('d/m H:i', strtotime((string)$px['expira'])) ?></b>. Esta página confirma sozinha quando o pagamento cair.</p>
+      <?php if ($imgPix): ?><div class="text-center"><img class="lj-pix-qr" src="<?= e($imgPix) ?>" alt="QR Code do Pix" width="240" height="240"></div><?php endif; ?>
+      <label class="form-label small mt-2 mb-1" for="pixCopia">Pix copia e cola</label>
+      <div class="input-group"><input class="form-control lj-pix-cod" id="pixCopia" value="<?= e($px['qr']) ?>" readonly><button type="button" class="btn btn-primary" data-copiar="pixCopia"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar</button></div>
+      <?php if ($px['url']): ?><a class="small d-inline-block mt-2" href="<?= e($px['url']) ?>" target="_blank" rel="noopener">Abrir a página do Pix no Mercado Pago</a><?php endif; ?>
+    <?php else: ?>
+      <p class="small text-secondary mb-2"><?= $stPix === 'Expirado' ? 'O prazo deste Pix acabou. Se você ainda não pagou, gere um novo. Se já pagou, aguarde um instante: a confirmação pode demorar um pouco.' : ($stPix === 'Erro' ? 'Não foi possível gerar o Pix quando você fez o pedido. Toque abaixo para tentar de novo.' : 'Este Pix não está mais valendo. Gere um novo para pagar.') ?></p>
+      <?php if (pedido_saldo($pdo, (int)$o['id']) >= PIX_MINIMO && mp_cfg($pdo)['pronto']): ?>
+      <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="novo_pix"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
+        <button class="btn btn-primary"><i class="bi bi-qr-code" aria-hidden="true"></i> Gerar novo Pix</button></form>
+      <?php endif; ?>
+    <?php endif; ?>
+  </section>
+  <?php endif; ?>
   <?php
     $temArte = $o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true);
     if ($temArte):
@@ -136,6 +176,15 @@ loja_cabecalho('acompanhar');
   <p class="text-center mt-4"><a href="loja.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar para a loja</a></p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// Copiar o Pix "copia e cola" (delegado: continua funcionando quando a área do pedido se atualiza sozinha)
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-copiar]'); if (!b) return;
+  const campo = document.getElementById(b.dataset.copiar); if (!campo) return;
+  try { await navigator.clipboard.writeText(campo.value); } catch (e) { campo.select(); try { document.execCommand('copy'); } catch (e2) {} }
+  const antes = b.innerHTML; b.innerHTML = '<i class="bi bi-check-lg" aria-hidden="true"></i> Copiado'; setTimeout(() => { b.innerHTML = antes; }, 2000);
+});
+</script>
 <script>
 // Pedidos feitos neste aparelho: toque para preencher (o telefone só fica guardado neste navegador)
 (() => {
@@ -204,7 +253,8 @@ loja_cabecalho('acompanhar');
 (() => {
   const box = document.getElementById('resultado'), form = document.getElementById('formAcomp');
   let sec = box.querySelector('[data-status]'); if (!sec) return;
-  let status = sec.dataset.status, arte = sec.dataset.arte || '', tentativas = 0, parar = false;
+  const pixDe = r => { const x = r.querySelector('#secPix'); return x ? x.dataset.pix : ''; };
+  let status = sec.dataset.status, arte = sec.dataset.arte || '', pix = pixDe(box), tentativas = 0, parar = false;
   const dados = new FormData(form);                       // número + telefone (+ token) do momento em que a página abriu
   const VAPID = <?= json_encode($vapid) ?>;
   const btn = document.getElementById('btnNotif'), info = document.getElementById('notifInfo'), mudou = document.getElementById('mudou');
@@ -255,13 +305,14 @@ loja_cabecalho('acompanhar');
       if (!r.ok) { if (r.status === 419) parar = true; return; }
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       const novo = doc.querySelector('#resultado [data-status]');
-      if (novo && (novo.dataset.status !== status || (novo.dataset.arte || '') !== arte)) {
-        const statusMudou = novo.dataset.status !== status, arteNova = (novo.dataset.arte || '').startsWith('Enviada');
-        status = novo.dataset.status; arte = novo.dataset.arte || '';
+      if (novo && (novo.dataset.status !== status || (novo.dataset.arte || '') !== arte || pixDe(doc) !== pix)) {
+        const statusMudou = novo.dataset.status !== status, pixNovo = pixDe(doc), pagou = pixNovo === 'Pago' && pix !== 'Pago';
+        status = novo.dataset.status; arte = novo.dataset.arte || ''; pix = pixNovo;
         box.innerHTML = doc.getElementById('resultado').innerHTML; sec = box.querySelector('[data-status]');
-        const msg = statusMudou ? 'Novidade no seu pedido: ' + sec.dataset.rotulo + '. ' + sec.dataset.texto : 'Sua arte está pronta! Veja abaixo e aprove.';
+        const msg = pagou ? 'Pagamento confirmado! Recebemos o seu Pix. Obrigada!' : statusMudou ? 'Novidade no seu pedido: ' + sec.dataset.rotulo + '. ' + sec.dataset.texto : (arte.startsWith('Enviada') ? 'Sua arte está pronta! Veja abaixo e aprove.' : 'Seu pedido foi atualizado.');
         mudou.textContent = msg; mudou.hidden = false;
-        notificar(statusMudou ? 'Pedido nº ' + sec.dataset.numero + ': ' + sec.dataset.rotulo : 'Pedido nº ' + sec.dataset.numero + ': sua arte está pronta!', statusMudou ? sec.dataset.texto : 'Toque para ver e aprovar.');
+        if (pagou) notificar('Pedido nº ' + sec.dataset.numero + ': pagamento confirmado!', 'Recebemos o seu Pix. Obrigada!');
+        else notificar(statusMudou ? 'Pedido nº ' + sec.dataset.numero + ': ' + sec.dataset.rotulo : 'Pedido nº ' + sec.dataset.numero + ': sua arte está pronta!', statusMudou ? sec.dataset.texto : 'Toque para ver e aprovar.');
         if (status === 'Entregue') parar = true;
       }
     } catch (e) { /* sem internet agora: tenta de novo no próximo ciclo */ }

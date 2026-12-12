@@ -33,8 +33,8 @@ function dias_aniv(string $nasc): int {
     return (int)$hoje->diff($b)->days;
 }
 
-// Proteção contra envio forjado de formulários
-if (PHP_SAPI !== 'cli' && $_SERVER['REQUEST_METHOD'] === 'POST' && !hash_equals(csrf(), (string)($_POST['csrf'] ?? ''))) {
+// Proteção contra envio forjado de formulários (SEM_CSRF: só para o aviso automático do Mercado Pago, que não tem sessão e é conferido de outra forma)
+if (PHP_SAPI !== 'cli' && !defined('SEM_CSRF') && $_SERVER['REQUEST_METHOD'] === 'POST' && !hash_equals(csrf(), (string)($_POST['csrf'] ?? ''))) {
     http_response_code(419);
     exit('Sessão expirada. Volte à página anterior, recarregue e tente de novo.');
 }

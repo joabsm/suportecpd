@@ -6,6 +6,7 @@ require __DIR__ . '/includes/arte.php';
 require __DIR__ . '/includes/whats.php';
 require_once __DIR__ . '/includes/loja.php';
 require_once __DIR__ . '/includes/webpush.php';
+require_once __DIR__ . '/includes/mercadopago.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -316,6 +317,11 @@ page_start('Pedidos', 'pedidos');
             Pago <?= brl($o['pago']) ?> · <b>Saldo <?= brl($saldo) ?></b><?php endif; ?>
         </small>
       <?php endif; ?>
+      <?php $pgSt = (string)($o['pgto_status'] ?? ''); if (($o['pgto_forma'] ?? '') === 'Pix'): ?>
+        <small class="d-block mt-1"><?php if ($pgSt === 'Pago'): ?><span class="badge text-bg-success" title="Pago pelo Pix da loja online (Mercado Pago)"><i class="bi bi-qr-code" aria-hidden="true"></i> Pix pago</span>
+          <?php elseif ($pgSt === 'Aguardando'): ?><span class="badge text-bg-warning" title="O cliente gerou o Pix e ainda não pagou. O sistema confere sozinho."><i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando o Pix</span>
+          <?php else: ?><span class="badge text-bg-secondary" title="O cliente pode gerar um novo Pix em Acompanhar pedido"><i class="bi bi-qr-code" aria-hidden="true"></i> <?= e(PIX_ROTULO[$pgSt] ?? 'Pix') ?></span><?php endif; ?></small>
+      <?php elseif (($o['pgto_forma'] ?? '') === 'Depois'): ?><small class="d-block mt-1"><span class="badge text-bg-light border text-secondary" title="O cliente escolheu combinar o pagamento depois">Pagar depois</span></small><?php endif; ?>
       <div class="mt-2">
         <form method="post" class="mb-1"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= $o['id'] ?>">
           <select class="form-select form-select-sm w-100" name="status" aria-label="Status do pedido de <?= e($o['cliente_nome']) ?>" onchange="this.form.submit()">
@@ -622,4 +628,23 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
   mostrar();
 })();
 </script>
+<?php $temPixAguardando = (bool)array_filter($pedidos, fn($o) => ($o['pgto_status'] ?? '') === 'Aguardando'); if ($temPixAguardando): ?>
+<script>
+// Há Pix aguardando pagamento: pergunta ao Mercado Pago (pelo servidor) ao abrir e a cada 30 s. Se algum foi pago, recarrega a tela.
+(() => {
+  const csrf = <?= json_encode(csrf()) ?>;
+  async function conferir(forcar) {
+    if (document.hidden && !forcar) return;
+    try {
+      const fd = new FormData(); fd.set('csrf', csrf); if (forcar) fd.set('forcar', '1');
+      const r = await fetch('pix_conferir.php', {method: 'POST', body: fd, credentials: 'same-origin'});
+      const j = await r.json();
+      if (j.ok && j.mudou > 0) { const esperar = () => document.querySelector('.modal.show') ? setTimeout(esperar, 5000) : location.reload(); esperar(); }
+    } catch (e) { /* sem conexão agora */ }
+  }
+  setTimeout(() => conferir(false), 800);
+  setInterval(() => conferir(false), 30000);
+})();
+</script>
+<?php endif; ?>
 <?php page_end();

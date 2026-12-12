@@ -135,6 +135,12 @@ function lista_migracoes(): array {
         '2026-12-13_produto_detalhes' => ['Produtos: campo "detalhes" para a loja online', function (PDO $pdo) {
             if (!mg_tem_coluna($pdo, 'produtos', 'detalhes')) $pdo->exec('ALTER TABLE produtos ADD COLUMN detalhes TEXT NULL');
         }],
+        '2026-12-15_pix_mercadopago' => ['Pagamento por Pix (Mercado Pago): colunas em pedidos e tabela pedido_pix', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'pedidos', 'email_contato')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN email_contato VARCHAR(120) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'pgto_forma')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN pgto_forma VARCHAR(10) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'pgto_status')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN pgto_status VARCHAR(12) NULL');
+            if (!mg_tem_tabela($pdo, 'pedido_pix')) $pdo->exec('CREATE TABLE pedido_pix (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, mp_order VARCHAR(40) NOT NULL, valor DECIMAL(10,2) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT \'Aguardando\', qr TEXT NULL, qr_img MEDIUMTEXT NULL, url VARCHAR(300) NULL, expira DATETIME NULL, checado DATETIME NULL, pago_em DATETIME NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_pix_order (mp_order), KEY idx_pix_pedido (pedido_id), FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
+        }],
     ];
 }
 
