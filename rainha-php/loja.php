@@ -104,8 +104,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 /* ---------- Página ---------- */
 $produtos = $ativa ? loja_produtos($pdo) : [];
 $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'produtos' => array_map(fn($p) => [
-    'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'preco' => (float)$p['valor_venda'],
-    'foto' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&v=' . substr($p['foto'], 0, 8) : null,
+    'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => (float)$p['valor_venda'],
+    'foto' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=1&v=' . substr($p['foto'], 0, 8) : null,        // 640 px (vitrine, carrinho)
+    'fotoG' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=2&v=' . substr($p['foto'], 0, 8) : null,      // 1200 px (detalhe)
+    'credito' => $p['foto'] ? (string)($p['foto_credito'] ?? '') : '',
 ], $produtos)];
 $zapLoja = loja_whatsapp($pdo);
 
@@ -138,15 +140,18 @@ loja_cabecalho($ativa ? 'loja' : '');
       <?php foreach ($produtos as $i => $p): ?>
         <div class="col-6 col-md-4 col-lg-3">
           <article class="lj-card h-100">
-            <button type="button" class="lj-foto" data-produto="<?= (int)$p['id'] ?>" aria-label="Escolher <?= e($p['nome']) ?>">
-              <?php if ($p['foto']): ?><img src="loja_foto.php?p=<?= (int)$p['id'] ?>&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="<?= e($p['nome']) ?>" loading="<?= $i < 4 ? 'eager' : 'lazy' ?>" width="240" height="240">
+            <button type="button" class="lj-foto" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>">
+              <?php if ($p['foto']): ?><img src="loja_foto.php?p=<?= (int)$p['id'] ?>&amp;g=1&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="<?= e($p['nome']) ?>" loading="<?= $i < 4 ? 'eager' : 'lazy' ?>" decoding="async" width="320" height="320">
               <?php else: ?><span class="lj-sem-foto"><i class="bi bi-gift" aria-hidden="true"></i></span><?php endif; ?>
             </button>
             <div class="lj-corpo">
-              <h3 class="lj-nome"><?= e($p['nome']) ?></h3>
+              <h3 class="lj-nome"><button type="button" class="lj-nome-btn" data-detalhe="<?= (int)$p['id'] ?>"><?= e($p['nome']) ?></button></h3>
               <?php if ($p['descricao']): ?><p class="lj-desc"><?= e($p['descricao']) ?></p><?php endif; ?>
               <div class="lj-preco"><?= $p['valor_venda'] > 0 ? brl($p['valor_venda']) : 'Sob consulta' ?></div>
-              <button type="button" class="btn btn-primary btn-sm w-100 mt-auto" data-produto="<?= (int)$p['id'] ?>"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher</button>
+              <div class="d-flex gap-2 mt-auto">
+                <button type="button" class="btn btn-outline-primary btn-sm lj-b-det" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>"><i class="bi bi-eye" aria-hidden="true"></i><span> Detalhes</span></button>
+                <button type="button" class="btn btn-primary btn-sm flex-grow-1" data-produto="<?= (int)$p['id'] ?>" aria-label="Escolher <?= e($p['nome']) ?>"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher</button>
+              </div>
             </div>
           </article>
         </div>
@@ -170,6 +175,31 @@ loja_cabecalho($ativa ? 'loja' : '');
     <p class="mb-1">Os valores são confirmados pela <?= e($loja) ?> depois do pedido. Você não paga nada agora.</p>
     <?php if ($zapLoja !== ''): ?><a href="<?= e(wa_link($zapLoja, 'Olá! Tenho uma dúvida sobre os produtos.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Dúvidas? Fale pelo WhatsApp</a><?php endif; ?>
   </footer>
+
+  <!-- Detalhes do produto (ao clicar na foto ou no nome) -->
+  <div class="modal fade" id="mDet" tabindex="-1" aria-labelledby="dtNome" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
+      <div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5 text-truncate" id="dtTitulo">Detalhes do produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-12 col-md-6"><div class="lj-det-foto" id="dtFoto"></div><div class="form-text mt-1" id="dtCredito" hidden></div></div>
+            <div class="col-12 col-md-6">
+              <h3 class="fs-4 fw-bold mb-1" id="dtNome"></h3>
+              <div class="fs-4 fw-bold mb-2" style="color:var(--gold)" id="dtPreco"></div>
+              <p class="mb-2" id="dtDesc"></p>
+              <div class="lj-det-texto" id="dtDetalhes" hidden></div>
+              <ul class="lj-det-pontos list-unstyled small text-secondary mt-3 mb-0">
+                <li><i class="bi bi-brush" aria-hidden="true"></i> Personalizado do seu jeito: nome, tema, frase ou a sua própria arte.</li>
+                <li><i class="bi bi-cash-coin" aria-hidden="true"></i> Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button type="button" class="btn btn-primary" id="dtEscolher"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher e personalizar</button></div>
+      </div>
+    </div>
+  </div>
 
   <!-- Escolher / personalizar um item -->
   <div class="modal fade" id="mItem" tabindex="-1" aria-labelledby="itTitulo" aria-hidden="true">

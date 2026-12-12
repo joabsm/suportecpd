@@ -28,9 +28,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('produtos.php'); }
         $fid = (int)post('fornecedor_id');
         if ($fid) { $q = $pdo->prepare('SELECT COUNT(*) FROM fornecedores WHERE id=?'); $q->execute([$fid]); if (!$q->fetchColumn()) $fid = 0; }
-        $v = [post('nome'), max(0, (int)post('estoque')), max(0, (float)post('valor_custo')), max(0, (float)post('valor_venda')), mb_substr(post('descricao'), 0, 200), $foto, post('no_catalogo') === '0' ? 0 : 1, $fid ?: null, $cod, $credito];
-        if ($id) $pdo->prepare('UPDATE produtos SET nome=?, estoque=?, valor_custo=?, valor_venda=?, descricao=?, foto=?, no_catalogo=?, fornecedor_id=?, codigo_barras=?, foto_credito=? WHERE id=?')->execute([...$v, $id]);
-        else $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito) VALUES (?,?,?,?,?,?,?,?,?,?)')->execute($v);
+        $v = [post('nome'), max(0, (int)post('estoque')), max(0, (float)post('valor_custo')), max(0, (float)post('valor_venda')), mb_substr(post('descricao'), 0, 200), $foto, post('no_catalogo') === '0' ? 0 : 1, $fid ?: null, $cod, $credito, mb_substr(trim(post('detalhes')), 0, 1500) ?: null];
+        if ($id) $pdo->prepare('UPDATE produtos SET nome=?, estoque=?, valor_custo=?, valor_venda=?, descricao=?, foto=?, no_catalogo=?, fornecedor_id=?, codigo_barras=?, foto_credito=?, detalhes=? WHERE id=?')->execute([...$v, $id]);
+        else $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito, detalhes) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
         if ($antiga && $antiga !== $foto) arte_apagar($antiga);
         if ($falhaFoto) flash('Produto salvo, mas não foi possível baixar a foto escolhida. Tente de novo ou envie a sua foto.', 'warning');
         else flash('Produto salvo.');
@@ -91,6 +91,7 @@ page_start('Produtos', 'produtos');
     <div class="col-6"><label class="form-label" for="pVenda">Valor de venda (R$)</label><input class="form-control" id="pVenda" name="valor_venda" type="number" min="0" step="0.01" required></div>
   </div>
   <div class="my-3"><label class="form-label" for="pDescr">Descrição curta <span class="text-secondary fw-normal">(aparece no catálogo)</span></label><input class="form-control" id="pDescr" name="descricao" maxlength="200"></div>
+  <div class="mb-3"><label class="form-label" for="pDet">Detalhes na loja <span class="text-secondary fw-normal">(opcional · aparece quando o cliente clica no produto)</span></label><textarea class="form-control" id="pDet" name="detalhes" rows="4" maxlength="1500" placeholder="Ex.: Caneca de porcelana 325 ml, vai ao micro-ondas. Personalização com nome, foto ou frase. Prazo: 3 a 5 dias úteis."></textarea></div>
   <div class="mb-3"><label class="form-label" for="pFoto">Foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
     <input class="form-control" id="pFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp">
     <div class="form-text" id="fotoAtual" hidden>Este produto já tem foto. Enviar outra substitui a atual.

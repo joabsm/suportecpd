@@ -124,6 +124,9 @@ function lista_migracoes(): array {
             if (!mg_tem_tabela($pdo, 'pedido_artes')) $pdo->exec('CREATE TABLE pedido_artes (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, arquivo VARCHAR(80) NOT NULL, rotulo VARCHAR(160) NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
             if (!mg_tem_tabela($pdo, 'loja_limite')) $pdo->exec('CREATE TABLE loja_limite (id INT AUTO_INCREMENT PRIMARY KEY, ip VARCHAR(45) NOT NULL, tipo VARCHAR(12) NOT NULL, criado_em DATETIME NOT NULL, INDEX (ip, tipo)) ENGINE=InnoDB');
         }],
+        '2026-12-13_produto_detalhes' => ['Produtos: campo "detalhes" para a loja online', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'produtos', 'detalhes')) $pdo->exec('ALTER TABLE produtos ADD COLUMN detalhes TEXT NULL');
+        }],
     ];
 }
 

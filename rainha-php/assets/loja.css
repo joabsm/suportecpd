@@ -13,6 +13,10 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
 .lj-card{display:flex;flex-direction:column;background:#fff;border:1px solid var(--bd);border-radius:16px;overflow:hidden;box-shadow:0 2px 10px #c2336a14}
 .lj-foto{display:block;width:100%;aspect-ratio:1/1;padding:0;border:0;background:var(--bg2);cursor:pointer}
 .lj-foto img{width:100%;height:100%;object-fit:cover;display:block}
+.lj-foto:focus-visible,.lj-nome-btn:focus-visible{outline:3px solid var(--pri);outline-offset:-3px}
+.lj-nome-btn{all:unset;cursor:pointer;display:block}
+.lj-nome-btn:hover{color:var(--pri);text-decoration:underline}
+.lj-nome-btn:focus-visible{outline:3px solid var(--pri);outline-offset:2px;border-radius:4px}
 .lj-sem-foto{display:grid;place-items:center;width:100%;height:100%;font-size:3rem;color:var(--pri);opacity:.55}
 .lj-corpo{display:flex;flex-direction:column;flex:1;padding:12px;gap:4px}
 .lj-nome{font-size:1rem;font-weight:700;margin:0;line-height:1.25}
@@ -20,6 +24,11 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
 .lj-preco{font-weight:700;color:var(--gold);margin:2px 0 8px}
 .lj-livre{border-style:dashed}
 .lj-card .btn{min-height:42px}
+.lj-det-foto{display:grid;place-items:center;border-radius:14px;overflow:hidden;background:var(--bg2);min-height:220px;font-size:4rem;color:var(--pri)}
+.lj-det-foto img{display:block;width:100%;max-height:60vh;object-fit:contain;background:#fff}
+.lj-det-texto{white-space:pre-line;word-break:break-word;background:var(--bg2);border-radius:12px;padding:12px;font-size:.92rem}
+.lj-det-pontos li{display:flex;gap:8px;margin-bottom:6px}
+.lj-det-pontos i{color:var(--pri)}
 .lj-rodape{margin-top:32px;text-align:center;color:var(--mut);font-size:.9rem}
 .lj-mini{width:72px;height:72px;flex:0 0 72px;border-radius:12px;overflow:hidden;background:var(--bg2);display:grid;place-items:center;color:var(--pri)}
 .lj-mini img{width:100%;height:100%;object-fit:cover}
@@ -55,5 +64,7 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
   .lj-nav .btn span{display:none}.lj-nav #btnCarrinho span:not(.badge){display:inline}
   .lj-script{font-size:30px}
   .lj-corpo{padding:10px}
+  .lj-b-det span{display:none}.lj-b-det{padding-left:12px;padding-right:12px}
+  .lj-det-foto img{max-height:48vh}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

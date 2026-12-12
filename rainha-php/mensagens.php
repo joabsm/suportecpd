@@ -35,7 +35,8 @@ page_start('Mensagens', 'configuracoes');
     <div class="col-12 col-md-6"><label class="form-label" for="loja">Nome da loja (<code>{loja}</code>)</label><input class="form-control" id="loja" name="loja" value="<?= e($loja) ?>"></div>
     <div class="col-12 col-md-6"><label class="form-label" for="pix">Chave Pix para cobrança (<code>{pix}</code>)</label><input class="form-control" id="pix" name="pix" value="<?= e($pix) ?>" placeholder="CPF, telefone, e-mail ou chave aleatória"></div>
   </div>
-  <p class="form-text">Variáveis: <code>{nome}</code> <code>{pedido}</code> <code>{itens}</code> <code>{valor}</code> <code>{saldo}</code> <code>{entrega}</code> <code>{loja}</code> <code>{pix}</code></p>
+  <p class="form-text">Variáveis: <code>{nome}</code> <code>{pedido}</code> <code>{itens}</code> <code>{valor}</code> <code>{saldo}</code> <code>{entrega}</code> <code>{loja}</code> <code>{pix}</code> <code>{acompanhar}</code></p>
+  <p class="form-text"><code>{acompanhar}</code> vira o link para a cliente acompanhar o pedido (só aparece com a loja online ligada).</p>
   <?php foreach ($modelos as $k => $m): ?>
     <div class="mb-3"><label class="form-label" for="m_<?= $k ?>"><?= e($m['titulo']) ?></label><textarea class="form-control" id="m_<?= $k ?>" name="msg_<?= $k ?>" rows="3"><?= e($m['texto']) ?></textarea></div>
   <?php endforeach; ?>

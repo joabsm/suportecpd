@@ -56,6 +56,7 @@ CREATE TABLE produtos (
   valor_custo DECIMAL(10,2) NOT NULL DEFAULT 0,
   valor_venda DECIMAL(10,2) NOT NULL DEFAULT 0,
   descricao VARCHAR(200) NULL,
+  detalhes TEXT NULL,                -- texto longo mostrado na loja online (tamanho, material, prazo...)
   foto VARCHAR(80) NULL,
   foto_credito VARCHAR(255) NULL,   -- crédito do autor quando a foto veio da internet (CC BY)
   no_catalogo TINYINT(1) NOT NULL DEFAULT 1,

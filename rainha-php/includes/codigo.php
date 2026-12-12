@@ -117,10 +117,12 @@ function buscar_fotos(PDO $pdo, string $q): array {
         foreach ((array)($dados['hits'] ?? []) as $x) {
             $id = (int)($x['id'] ?? 0);
             $url = (string)($x['webformatURL'] ?? '');
+            $grande = (string)($x['largeImageURL'] ?? '');   // 1280 px: a foto do produto fica nítida na loja
             if (!$id || isset($vistos[$id]) || !preg_match('#^https://(cdn\.)?pixabay\.com/#', $url)) continue;
+            if (!preg_match('#^https://(cdn\.)?pixabay\.com/#', $grande)) $grande = $url;
             $vistos[$id] = true;
             $itens[] = ['id' => $id, 'titulo' => mb_substr((string)($x['tags'] ?? 'Foto'), 0, 100), 'autor' => (string)($x['user'] ?? ''),
-                        'origem' => (string)($x['pageURL'] ?? ''), 'thumb' => $url, 'url' => $url];
+                        'origem' => (string)($x['pageURL'] ?? ''), 'thumb' => $url, 'url' => $grande];
             if (count($itens) >= 12) break;
         }
     }

@@ -4,6 +4,7 @@ require __DIR__ . '/includes/layout.php';
 
 require __DIR__ . '/includes/arte.php';
 require __DIR__ . '/includes/whats.php';
+require_once __DIR__ . '/includes/loja.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -186,14 +187,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $s = $pdo->prepare('SELECT * FROM pedidos WHERE id=? FOR UPDATE');
             $s->execute([$id]);
             if (!($o = $s->fetch())) throw new RuntimeException('Pedido não encontrado.');
-            $msg = 'Status atualizado.';
+            $msg = 'Status atualizado.'; $mudou = false;
             if ($o['status'] !== $novo) {
+                $mudou = true;
                 if ($novo === 'Entregue') $msg = entregar($pdo, $o);
                 elseif ($o['status'] === 'Entregue') $msg = desfazer_entrega($pdo, $o);
                 $pdo->prepare('UPDATE pedidos SET status=? WHERE id=?')->execute([$novo, $id]);
             }
             $pdo->commit();
             flash($msg);
+            if ($mudou) $_SESSION['avisar'] = $id;   // depois do redirecionamento, a tela oferece avisar o cliente no WhatsApp
         } catch (RuntimeException $x) {
             $pdo->rollBack(); flash($x->getMessage(), 'danger');
         } catch (Throwable $x) {
@@ -232,12 +235,37 @@ $artesCli = [];   // artes enviadas pelo cliente na loja online
 try { foreach ($pdo->query('SELECT id, pedido_id, rotulo, arquivo FROM pedido_artes ORDER BY id') as $a) $artesCli[$a['pedido_id']][] = $a; } catch (Throwable) {}
 $modelos = msg_modelos($pdo);
 $cfgw = config_wa($pdo);
+try { $lojaOn = loja_ativa($pdo); } catch (Throwable) { $lojaOn = false; }
+/** Variáveis dos textos de WhatsApp de um pedido. */
+function vars_msg(array $o, array $its, float $saldo, array $cfgw, bool $lojaOn): array {
+    return ['nome' => explode(' ', trim($o['cliente_nome']))[0], 'pedido' => $o['id'],
+        'itens' => mb_substr($its ? implode(', ', array_map(fn($i) => $i['quantidade'] . '× ' . $i['descricao'], $its)) : trim((string)preg_replace('/\s+/', ' ', (string)$o['descricao'])), 0, 200) ?: 'seu pedido',
+        'valor' => brl($o['valor']), 'saldo' => brl($saldo), 'entrega' => $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar',
+        'loja' => $cfgw['loja'], 'pix' => $cfgw['pix'], 'acompanhar' => loja_frase_acompanhar((int)$o['id'], $lojaOn)];
+}
+// Logo depois de mudar o status: oferece avisar o cliente no WhatsApp (1 toque)
+$aviso = null;
+if (!empty($_SESSION['avisar'])) {
+    $idAv = (int)$_SESSION['avisar']; unset($_SESSION['avisar']);
+    foreach ($pedidos as $o) if ((int)$o['id'] === $idAv && strlen(so_digitos((string)$o['telefone'])) >= 8 && isset(AVISO_STATUS[$o['status']])) {
+        $sal = round($o['valor'] - $o['pago'], 2);
+        $aviso = ['id' => $idAv, 'nome' => $o['cliente_nome'], 'status' => $o['status'],
+            'link' => wa_link($o['telefone'], msg_render($modelos[AVISO_STATUS[$o['status']]]['texto'], vars_msg($o, $itensPorPedido[$idAv] ?? [], $sal, $cfgw, $lojaOn)))];
+        break;
+    }
+}
 $pags = [];
 foreach ($pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id') as $g)
     $pags[$g['pedido_id']][] = ['id' => (int)$g['id'], 'valor' => $g['valor'], 'forma' => $g['forma'], 'data' => $g['data_pagamento']];
 
 page_start('Pedidos', 'pedidos');
 ?>
+<?php if ($aviso): ?>
+<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" id="avisoCliente">
+  <div><i class="bi bi-bell" aria-hidden="true"></i> Pedido <b>#<?= (int)$aviso['id'] ?></b> de <b><?= e($aviso['nome']) ?></b> agora está em <b><?= e($aviso['status']) ?></b>. Avisar a cliente?</div>
+  <div class="d-flex gap-2"><a class="btn btn-success btn-sm" href="<?= e($aviso['link']) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Avisar no WhatsApp</a><button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="alert">Agora não</button></div>
+</div>
+<?php endif; ?>
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
   <h1 class="mb-0">Pedidos</h1>
   <div class="d-flex flex-wrap gap-2">
@@ -286,12 +314,11 @@ page_start('Pedidos', 'pedidos');
             <?php foreach (STATUS as $x): ?><option<?= $x === $o['status'] ? ' selected' : '' ?>><?= $x ?></option><?php endforeach; ?>
           </select></form>
         <span class="d-flex flex-wrap justify-content-end">
-          <?php $vars = ['nome' => explode(' ', trim($o['cliente_nome']))[0], 'pedido' => $o['id'], 'itens' => mb_substr($its ? implode(', ', array_map(fn($i) => $i['quantidade'] . '× ' . $i['descricao'], $its)) : trim((string)preg_replace('/\s+/', ' ', (string)$o['descricao'])), 0, 200) ?: 'seu pedido',
-              'valor' => brl($o['valor']), 'saldo' => brl($saldo), 'entrega' => $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar', 'loja' => $cfgw['loja'], 'pix' => $cfgw['pix']]; ?>
+          <?php $vars = vars_msg($o, $its, $saldo, $cfgw, $lojaOn); ?>
           <div class="dropdown d-inline-block">
             <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i></button>
             <ul class="dropdown-menu dropdown-menu-end">
-              <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
+              <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'producao', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
                 <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
               <?php endforeach; ?>
             </ul>

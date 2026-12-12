@@ -1,16 +1,20 @@
 <?php
 // Mensagens prontas de WhatsApp (links wa.me: a pessoa só toca em enviar) e configurações simples
 const MSG_PADRAO = [
-    'confirmacao' => ['Confirmação do pedido', "Olá, {nome}! Recebemos o seu pedido nº {pedido}: {itens}.\nValor: {valor}. Previsão de entrega: {entrega}.\nObrigada pela confiança! {loja}"],
+    'confirmacao' => ['Confirmação do pedido', "Olá, {nome}! Recebemos o seu pedido nº {pedido}: {itens}.\nValor: {valor}. Previsão de entrega: {entrega}.\nObrigada pela confiança! {loja}\n{acompanhar}"],
     'arte'        => ['Arte para aprovação', "Olá, {nome}! A arte do seu pedido nº {pedido} ficou pronta. Estou te enviando a imagem para você aprovar. Está tudo certo para começarmos a produção?"],
-    'pronto'      => ['Pedido pronto', "Olá, {nome}! Seu pedido nº {pedido} está pronto! Vamos combinar a retirada ou a entrega? {loja}"],
-    'retirada'    => ['Aguardando retirada', "Olá, {nome}! Seu pedido nº {pedido} está te esperando para retirada. Qual o melhor horário para você passar? {loja}"],
-    'saiu'        => ['Saiu para entrega', "Olá, {nome}! Seu pedido nº {pedido} saiu para entrega e chegará em breve. Fique de olho! {loja}"],
+    'producao'    => ['Pedido em produção', "Olá, {nome}! Seu pedido nº {pedido} entrou em produção. Vou cuidar de cada detalhe com carinho! {loja}\n{acompanhar}"],
+    'pronto'      => ['Pedido pronto', "Olá, {nome}! Seu pedido nº {pedido} está pronto! Vamos combinar a retirada ou a entrega? {loja}\n{acompanhar}"],
+    'retirada'    => ['Aguardando retirada', "Olá, {nome}! Seu pedido nº {pedido} está te esperando para retirada. Qual o melhor horário para você passar? {loja}\n{acompanhar}"],
+    'saiu'        => ['Saiu para entrega', "Olá, {nome}! Seu pedido nº {pedido} saiu para entrega e chegará em breve. Fique de olho! {loja}\n{acompanhar}"],
     'entrega'     => ['Lembrete de entrega', "Olá, {nome}! Passando para lembrar que a entrega do seu pedido nº {pedido} está prevista para {entrega}. Qualquer dúvida é só chamar!"],
     'agradecimento' => ['Agradecimento (pedido entregue)', "Olá, {nome}! Seu pedido nº {pedido} foi entregue. Muito obrigada pela preferência, foi um prazer fazer algo especial para você! 💖 Se puder, me conte o que achou e mande uma foto. Qualquer coisa é só chamar! {loja}"],
     'cobranca'    => ['Cobrança de saldo', "Olá, {nome}! Tudo bem? Passando para lembrar do saldo de {saldo} do pedido nº {pedido}.\nPix: {pix}\nObrigada! {loja}"],
     'aniversario' => ['Parabéns de aniversário', "Parabéns, {nome}! 🎉 A {loja} deseja um dia lindo e cheio de alegria!"],
 ];
+
+// Mensagem sugerida para avisar o cliente quando o status do pedido muda (chave de MSG_PADRAO)
+const AVISO_STATUS = ['Novo' => 'confirmacao', 'Em produção' => 'producao', 'Pronto' => 'pronto', 'Aguardando retirada' => 'retirada', 'Saiu para entrega' => 'saiu', 'Entregue' => 'agradecimento'];
 
 function config_get(PDO $pdo, string $k, string $padrao = ''): string {
     $s = $pdo->prepare('SELECT valor FROM configuracoes WHERE chave=?');

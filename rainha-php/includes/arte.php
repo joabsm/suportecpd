@@ -4,26 +4,33 @@ const ARTE_DIR = __DIR__ . '/../uploads';
 const ARTE_STATUS = ['Sem arte', 'Enviada', 'Aprovada'];
 
 function arte_apagar(?string $f): void {
-    if ($f && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f)) { @unlink(ARTE_DIR . '/' . $f); @unlink(ARTE_DIR . '/mini/' . substr($f, 0, 32) . '.jpg'); @unlink(ARTE_DIR . '/mini640/' . substr($f, 0, 32) . '.jpg'); }
+    if ($f && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f)) { @unlink(ARTE_DIR . '/' . $f); @unlink(ARTE_DIR . '/mini/' . substr($f, 0, 32) . '.jpg'); @unlink(ARTE_DIR . '/mini640/' . substr($f, 0, 32) . '.jpg'); @unlink(ARTE_DIR . '/mini1200/' . substr($f, 0, 32) . '.jpg'); }
 }
-/** Miniatura (até 240 px) de uma imagem guardada, para as listas de fotos. Devolve o caminho do JPG ou null se não der (aí vale o original). */
+/** Versão reduzida (até $lado px no maior lado) de uma imagem guardada: 240 = listas do painel, 640 = vitrine da loja, 1200 = detalhe do produto.
+ *  Devolve o caminho do JPG, ou null quando vale o original (imagem já pequena ou sem suporte a imagens no PHP). Respeita a rotação das fotos de celular. */
 function arte_mini(string $f, int $lado = 240): ?string {
     if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f) || !function_exists('imagecreatetruecolor')) return null;
     $orig = ARTE_DIR . '/' . $f; $dir = ARTE_DIR . '/' . ($lado === 240 ? 'mini' : 'mini' . $lado); $dest = $dir . '/' . substr($f, 0, 32) . '.jpg';
     if (is_file($dest)) return $dest;
     $info = @getimagesize($orig);
     if (!$info || $info[0] * $info[1] > 36000000) return null;
-    $abre = ['jpg' => 'imagecreatefromjpeg', 'png' => 'imagecreatefrompng', 'webp' => 'imagecreatefromwebp'][pathinfo($f, PATHINFO_EXTENSION)];
+    $ext = pathinfo($f, PATHINFO_EXTENSION);
+    $abre = ['jpg' => 'imagecreatefromjpeg', 'png' => 'imagecreatefrompng', 'webp' => 'imagecreatefromwebp'][$ext];
     if (!function_exists($abre)) return null;
+    $giro = 0;   // fotos de celular vêm "deitadas" com um aviso de rotação (EXIF); o navegador obedece, o GD não
+    if ($ext === 'jpg' && function_exists('exif_read_data')) { $ex = @exif_read_data($orig); $giro = [3 => 180, 6 => -90, 8 => 90][(int)($ex['Orientation'] ?? 1)] ?? 0; }
+    if (!$giro && max($info[0], $info[1]) <= $lado) return null;   // já é pequena: usa o original, sem perder qualidade
     $im = @$abre($orig);
     if (!$im) return null;
-    $k = min(1, $lado / max($info[0], $info[1]));
-    $w = max(1, (int)round($info[0] * $k)); $h = max(1, (int)round($info[1] * $k));
+    if ($giro && ($r = @imagerotate($im, $giro, 0))) { imagedestroy($im); $im = $r; }
+    $ow = imagesx($im); $oh = imagesy($im);
+    $k = min(1, $lado / max($ow, $oh));
+    $w = max(1, (int)round($ow * $k)); $h = max(1, (int)round($oh * $k));
     $mini = imagecreatetruecolor($w, $h);
     imagefill($mini, 0, 0, imagecolorallocate($mini, 255, 255, 255));   // fundo branco onde a imagem é transparente
-    imagecopyresampled($mini, $im, 0, 0, 0, 0, $w, $h, $info[0], $info[1]);
+    imagecopyresampled($mini, $im, 0, 0, 0, 0, $w, $h, $ow, $oh);
     if (!is_dir($dir)) @mkdir($dir, 0750, true);
-    $ok = @imagejpeg($mini, $dest, 82);
+    $ok = @imagejpeg($mini, $dest, $lado <= 240 ? 82 : 88);
     imagedestroy($im); imagedestroy($mini);
     return $ok ? $dest : null;
 }

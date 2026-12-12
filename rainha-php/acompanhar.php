@@ -57,6 +57,7 @@ loja_cabecalho('acompanhar');
 
   <?php if ($erro): ?><div class="alert alert-danger" role="alert"><?= e($erro) ?></div><?php endif; ?>
 
+  <div id="resultado">
   <?php if ($o):
       $passo = LOJA_STATUS_PASSO[$o['status']] ?? 0;
       $rotulos = LOJA_PASSOS;
@@ -64,7 +65,7 @@ loja_cabecalho('acompanhar');
       elseif ($o['status'] === 'Saiu para entrega') $rotulos[3] = 'Saiu para entrega';
       $saldo = round((float)$o['valor'] - (float)$o['pago'], 2);
   ?>
-  <section class="cardx" aria-labelledby="hPed">
+  <section class="cardx" aria-labelledby="hPed" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-numero="<?= (int)$o['id'] ?>">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
       <div><h2 class="fs-5 fw-bold mb-0" id="hPed">Pedido nº <?= (int)$o['id'] ?></h2><div class="small text-secondary">Feito em <?= dt(substr((string)$o['criado_em'], 0, 10)) ?> · <?= e(explode(' ', trim($o['cliente_nome']))[0]) ?></div></div>
       <span class="badge text-bg-<?= $o['status'] === 'Entregue' ? 'success' : 'primary' ?> fs-6"><?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?></span>
@@ -88,6 +89,17 @@ loja_cabecalho('acompanhar');
     <?php if ($zapLoja !== ''): ?><a class="btn btn-success w-100 mt-3" href="<?= e(wa_link($zapLoja, 'Olá! Gostaria de falar sobre o meu pedido nº ' . (int)$o['id'] . '.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Falar sobre este pedido</a><?php endif; ?>
   </section>
   <?php endif; ?>
+  </div>
+  <?php if ($o && $o['status'] !== 'Entregue'): ?>
+  <div class="cardx mt-3" id="avisosBox">
+    <div class="alert alert-success py-2 mb-2" id="mudou" role="status" hidden></div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <i class="bi bi-bell fs-5" style="color:var(--pri)" aria-hidden="true"></i>
+      <div class="flex-grow-1 small" id="notifInfo">Esta página se atualiza sozinha enquanto estiver aberta.</div>
+      <button type="button" class="btn btn-outline-primary btn-sm" id="btnNotif" hidden><i class="bi bi-bell-fill" aria-hidden="true"></i> Avisar quando mudar</button>
+    </div>
+  </div>
+  <?php endif; ?>
   <p class="text-center mt-4"><a href="loja.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar para a loja</a></p>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
@@ -102,5 +114,61 @@ loja_cabecalho('acompanhar');
   } catch (e) {}
 })();
 </script>
+<?php if ($o && $o['status'] !== 'Entregue'): ?>
+<script>
+// Atualização automática: confere o andamento a cada 30 s e, se mudou, mostra o aviso (e uma notificação, se a cliente permitir)
+(() => {
+  const box = document.getElementById('resultado'), form = document.getElementById('formAcomp');
+  let sec = box.querySelector('[data-status]'); if (!sec) return;
+  let status = sec.dataset.status, tentativas = 0, parar = false;
+  const dados = new FormData(form);                       // número + telefone do momento em que a página abriu
+  const btn = document.getElementById('btnNotif'), info = document.getElementById('notifInfo'), mudou = document.getElementById('mudou');
+  const temNotif = 'Notification' in window;
+  const sw = ('serviceWorker' in navigator) ? navigator.serviceWorker.register('assets/loja-sw.js').catch(() => null) : Promise.resolve(null);
+
+  function estadoAvisos() {
+    if (!temNotif) { btn.hidden = true; return; }
+    const p = Notification.permission;
+    btn.hidden = p !== 'default';
+    if (p === 'granted') info.textContent = 'Avisos ligados: você recebe uma notificação quando o status mudar, desde que esta página continue aberta.';
+    else if (p === 'denied') info.textContent = 'As notificações estão bloqueadas neste navegador. A página continua se atualizando sozinha enquanto estiver aberta.';
+  }
+  btn.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} estadoAvisos(); };
+  estadoAvisos();
+
+  // O service worker fica em assets/, fora do "escopo" desta página: por isso não dá para usar navigator.serviceWorker.ready; espera ele ativar.
+  async function swPronto() {
+    const reg = await sw; if (!reg) return null;
+    if (reg.active) return reg;
+    const w = reg.installing || reg.waiting; if (!w) return null;
+    return new Promise(res => { const t = setTimeout(() => res(null), 4000); w.addEventListener('statechange', () => { if (w.state === 'activated') { clearTimeout(t); res(reg); } }); });
+  }
+  async function notificar(titulo, corpo) {
+    if (!temNotif || Notification.permission !== 'granted') return;
+    const op = {body: corpo, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: 'pedido-' + sec.dataset.numero, data: {url: location.href}};
+    try { const reg = await swPronto(); if (reg && reg.showNotification) { await reg.showNotification(titulo, op); return; } } catch (e) {}
+    try { new Notification(titulo, op); } catch (e) {}
+  }
+  async function conferir() {
+    if (parar || ++tentativas > 360) return;              // para depois de ~3 horas com a página aberta
+    try {
+      const r = await fetch(location.pathname, {method: 'POST', body: dados, credentials: 'same-origin', headers: {'Accept': 'text/html'}});
+      if (!r.ok) { if (r.status === 419) parar = true; return; }
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      const novo = doc.querySelector('#resultado [data-status]');
+      if (novo && novo.dataset.status !== status) {
+        status = novo.dataset.status;
+        box.innerHTML = doc.getElementById('resultado').innerHTML; sec = box.querySelector('[data-status]');
+        mudou.textContent = 'Novidade no seu pedido: ' + sec.dataset.rotulo + '. ' + sec.dataset.texto; mudou.hidden = false;
+        notificar('Pedido nº ' + sec.dataset.numero + ': ' + sec.dataset.rotulo, sec.dataset.texto);
+        if (status === 'Entregue') parar = true;
+      }
+    } catch (e) { /* sem internet agora: tenta de novo no próximo ciclo */ }
+    if (!parar) setTimeout(conferir, 30000);
+  }
+  setTimeout(conferir, 30000);
+})();
+</script>
+<?php endif; ?>
 </body>
 </html>

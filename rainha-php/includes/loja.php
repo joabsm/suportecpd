@@ -43,14 +43,19 @@ function loja_whats_link(PDO $pdo, string $texto): string {
     return $n === '' ? '' : wa_link($n, $texto);
 }
 /** Endereço público da loja (para mostrar e copiar no painel). */
-function loja_url(): string {
+function loja_url(string $arquivo = 'loja.php'): string {
     $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
-    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir . '/loja.php';
+    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir . '/' . $arquivo;
+}
+/** Frase com o link para o cliente acompanhar o pedido (vazia se a loja está desligada: o link não funcionaria). */
+function loja_frase_acompanhar(int $pedido, bool $lojaLigada): string {
+    return $lojaLigada ? 'Acompanhe seu pedido: ' . loja_url('acompanhar.php?n=' . $pedido) : '';
 }
 /** Produtos publicados (os que têm "No catálogo" = Mostrar). */
 function loja_produtos(PDO $pdo): array {
-    return $pdo->query('SELECT id, nome, descricao, valor_venda, foto FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll();
+    try { return $pdo->query('SELECT id, nome, descricao, detalhes, valor_venda, foto, foto_credito FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll(); }
+    catch (Throwable) { return $pdo->query('SELECT id, nome, descricao, valor_venda, foto FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll(); }   // banco ainda sem a coluna "detalhes"/"foto_credito"
 }
 function loja_pagina_inicio(string $titulo, string $extraHead = ''): void { ?>
 <!doctype html>

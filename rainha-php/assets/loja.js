@@ -5,7 +5,8 @@
   const $ = id => document.getElementById(id);
   const brl = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
   const prods = new Map(D.produtos.map(p => [p.id, p]));
-  const mItem = new bootstrap.Modal($('mItem')), mCart = new bootstrap.Modal($('mCarrinho'));
+  const mItem = new bootstrap.Modal($('mItem')), mCart = new bootstrap.Modal($('mCarrinho')), mDet = new bootstrap.Modal($('mDet'));
+  let depoisDet = 0;           // produto a personalizar quando o modal de detalhes terminar de fechar
   let cart = [];               // {pid, nome, preco, qtd, obs, file, previa, foto}
   let atual = null;            // produto aberto no modal (ou {id:0} = sob medida)
   let arteAtual = null;        // File escolhido no modal
@@ -47,7 +48,22 @@
     erro($('itErro'), '');
     mItem.show();
   }
+  /* ---------- Detalhes do produto ---------- */
+  function abrirDetalhe(id) {
+    const p = prods.get(id); if (!p) return;
+    $('dtNome').textContent = p.nome;
+    $('dtPreco').textContent = p.preco > 0 ? brl(p.preco) : 'Sob consulta';
+    $('dtDesc').textContent = p.desc || ''; $('dtDesc').hidden = !p.desc;
+    $('dtDetalhes').textContent = p.detalhes || ''; $('dtDetalhes').hidden = !p.detalhes;
+    $('dtFoto').innerHTML = p.fotoG ? `<img src="${esc(p.fotoG)}" alt="${esc(p.nome)}" decoding="async">` : '<i class="bi bi-gift" aria-hidden="true"></i>';
+    $('dtCredito').textContent = p.credito ? 'Foto: ' + p.credito : ''; $('dtCredito').hidden = !p.credito;
+    $('dtEscolher').dataset.id = id;
+    mDet.show();
+  }
+  $('dtEscolher').onclick = () => { depoisDet = +$('dtEscolher').dataset.id; mDet.hide(); };
+  $('mDet').addEventListener('hidden.bs.modal', () => { if (depoisDet) { const id = depoisDet; depoisDet = 0; abrirItem(id); } });
   document.addEventListener('click', ev => {
+    const d = ev.target.closest('[data-detalhe]'); if (d) { abrirDetalhe(+d.dataset.detalhe); return; }
     const b = ev.target.closest('[data-produto]'); if (b) abrirItem(+b.dataset.produto);
   });
   const qtdAjusta = d => { $('itQtd').value = Math.max(1, Math.min(999, (parseInt($('itQtd').value, 10) || 1) + d)); };
