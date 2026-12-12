@@ -15,7 +15,7 @@ Requisitos: PHP 8.0+ (extensão PDO MySQL) e MySQL/MariaDB.
 2. No **phpMyAdmin**, abra o banco criado, vá em **Importar** e envie o `schema.sql`.
 3. Envie todos os arquivos desta pasta para a pasta `htdocs` (FTP ou Gerenciador de arquivos). Copie `config.exemplo.php` para `config.php` e coloque os dados do passo 1 (o `host` é o servidor do banco, não `localhost`).
 4. Ative o SSL gratuito no painel e acesse por `https://`. No primeiro acesso, crie a conta em `login.php`.
-5. A **loja do cliente** fica em `/loja.php`. Ela só abre depois que você ligar em **Catálogo → Loja ligada** (e publicar os produtos).
+5. A **loja do cliente** fica em `/loja.php` (entrega/frete, promoções e cupons se configuram em **Minha loja**; avisos push exigem HTTPS e as extensões `openssl` e `curl` do PHP). Ela só abre depois que você ligar em **Minha loja → Loja ligada** (e publicar os produtos).
 6. Limites da hospedagem grátis: arquivos PHP/JS de até 1 MB e demais arquivos de até 10 MB (o sistema respeita isso); envio de imagens pelo site até 20 MB. A tela Atualizações pode não conseguir acessar o GitHub: se falhar, baixe o pacote da release e envie os arquivos por cima (o `config.php` e a pasta `uploads` não são tocados).
 
 ## Atualizando da versão anterior (sem login)

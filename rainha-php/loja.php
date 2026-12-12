@@ -12,7 +12,7 @@ require __DIR__ . '/includes/loja.php';
 try { $ativa = loja_ativa($pdo); $loja = config_wa($pdo)['loja']; }
 catch (Throwable) { $ativa = false; $loja = 'Rainha dos Personalizados'; }   // banco ainda sem atualização
 
-/* ---------- Envio do pedido (chamado pelo JavaScript da página) ---------- */
+/* ---------- Prévia de valores e envio do pedido (chamados pelo JavaScript da página) ---------- */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -21,6 +21,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $limpa = function () use (&$salvas) { foreach ($salvas as $f) arte_apagar($f); };
 
     if (!$ativa) $resp(false, 'A loja está fechada no momento. Tente novamente mais tarde.');
+    $itensIn = json_decode(post('itens'), true);
+    if (!is_array($itensIn)) $itensIn = [];
+    $codigoCupom = trim(post('cupom'));
+    if ($codigoCupom !== '' && loja_limite_estourou($pdo, 'cupom', 25, 15)) $resp(false, 'Muitas tentativas de cupom. Aguarde alguns minutos.');
+
+    // Prévia: devolve subtotal, desconto, frete e total já calculados pelo servidor
+    if (post('acao') === 'cotar') {
+        $q = loja_cotar($pdo, $itensIn, post('entrega'), $codigoCupom);
+        if ($codigoCupom !== '' && !$q['cupom_ok']) loja_limite_marcar($pdo, 'cupom');
+        $resp($q['erro'] === null, (string)$q['erro'], ['subtotal' => $q['subtotal'], 'desconto' => $q['desconto'], 'frete' => $q['frete'], 'total' => $q['total'],
+            'cupom_ok' => $q['cupom_ok'], 'cupom_msg' => $q['cupom_msg'], 'entrega' => $q['entrega']]);
+    }
+
     if (post('empresa') !== '') $resp(false, 'Não foi possível enviar o pedido.');            // campo-armadilha para robôs
     if (loja_limite_estourou($pdo, 'pedido', 6, 60)) $resp(false, 'Você enviou muitos pedidos em pouco tempo. Aguarde um pouco ou fale conosco pelo WhatsApp.');
 
@@ -30,60 +43,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $endereco = trim(mb_substr(post('endereco'), 0, 400));
     $obs = trim(mb_substr(post('obs'), 0, 500));
     $data = post('data_desejada');
+    $q = loja_cotar($pdo, $itensIn, post('entrega'), $codigoCupom);          // preços, promoção, cupom e frete SEMPRE do banco
+    if ($q['erro'] !== null) $resp(false, $q['erro']);
+    if ($codigoCupom !== '' && !$q['cupom_ok']) $resp(false, 'Cupom: ' . $q['cupom_msg'] . ' Remova o cupom ou use outro para continuar.');
+    $delivery = $q['entrega'] === 'Delivery';
     if (count(preg_split('/\s+/u', $nome, -1, PREG_SPLIT_NO_EMPTY)) < 2 || mb_strlen($nome) < 5 || mb_strlen($nome) > 120) $resp(false, 'Informe seu nome completo (nome e sobrenome).');
     if (strlen($dig) < 10 || strlen($dig) > 13) $resp(false, 'Informe o telefone com DDD, por exemplo (98) 91234-5678.');
-    if (mb_strlen($endereco) < 10) $resp(false, 'Informe o endereço completo (rua, número, bairro e cidade).');
+    if ($delivery && mb_strlen($endereco) < 10) $resp(false, 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).');
+    if (!$delivery) $endereco = '';
     $d = DateTime::createFromFormat('Y-m-d', $data);
     $data = ($d && $d->format('Y-m-d') === $data && $data >= date('Y-m-d')) ? $data : null;
 
-    $itensIn = json_decode(post('itens'), true);
-    if (!is_array($itensIn) || !$itensIn) $resp(false, 'Seu pedido está vazio. Escolha pelo menos um produto.');
-    if (count($itensIn) > LOJA_MAX_ITENS) $resp(false, 'O pedido pode ter até ' . LOJA_MAX_ITENS . ' itens. Finalize este e faça outro.');
-
-    $pub = [];
-    foreach ($pdo->query('SELECT id, nome, valor_venda FROM produtos WHERE no_catalogo = 1') as $p) $pub[(int)$p['id']] = $p;   // preço SEMPRE vem do banco
-    $itens = []; $total = 0.0; $linhas = [];
-    foreach (array_values($itensIn) as $i => $it) {
-        if (!is_array($it)) continue;
-        $qtd = max(1, min(999, (int)($it['qtd'] ?? 1)));
-        $nota = trim(mb_substr((string)($it['obs'] ?? ''), 0, 500));
-        $pid = (int)($it['id'] ?? 0);
-        if ($pid) {
-            if (!isset($pub[$pid])) $resp(false, 'Um dos produtos não está mais disponível. Atualize a página e escolha de novo.');
-            $nomeI = $pub[$pid]['nome']; $unit = (float)$pub[$pid]['valor_venda'];
-        } else {
-            $nomeI = trim(mb_substr((string)($it['nome'] ?? ''), 0, 120));
-            if (mb_strlen($nomeI) < 3) $resp(false, 'Descreva qual produto você quer no pedido sob medida.');
-            $nomeI = 'Sob medida: ' . $nomeI; $unit = 0.0;
-        }
+    $itens = []; $linhas = [];
+    foreach ($q['itens'] as $it) {
         $arte = null;
-        $f = $_FILES['arte_' . $i] ?? null;
+        $f = $_FILES['arte_' . $it['idx']] ?? null;
         if ($f && ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             try { $arte = arte_salvar($f); $salvas[] = $arte; }
-            catch (RuntimeException $x) { $limpa(); $resp(false, 'Arte do item ' . ($i + 1) . ': ' . $x->getMessage()); }
+            catch (RuntimeException $x) { $limpa(); $resp(false, 'Arte do item ' . ($it['idx'] + 1) . ': ' . $x->getMessage()); }
         }
-        $itens[] = ['pid' => $pid ?: null, 'nome' => mb_substr($nomeI, 0, 200), 'qtd' => $qtd, 'unit' => $unit, 'arte' => $arte];
-        $total += $qtd * $unit;
-        $linhas[] = '• ' . $qtd . '× ' . $nomeI . ($unit > 0 ? '' : ' (valor a combinar)') . ($nota !== '' ? "\n   Personalização: " . $nota : '') . ($arte ? "\n   (cliente enviou arte)" : '');
+        $it['arte'] = $arte; $itens[] = $it;
+        $linhas[] = '• ' . $it['qtd'] . '× ' . $it['nome'] . ($it['unit'] > 0 ? '' : ' (valor a combinar)') . ($it['obs'] !== '' ? "\n   Personalização: " . $it['obs'] : '') . ($arte ? "\n   (cliente enviou arte)" : '');
     }
-    if (!$itens) { $limpa(); $resp(false, 'Seu pedido está vazio. Escolha pelo menos um produto.'); }
-
-    $desc = "Pedido feito pelo site\n" . implode("\n", $linhas) . ($obs !== '' ? "\nObservações: $obs" : '') . "\nEndereço: $endereco";
+    $extra = ($delivery ? 'Entrega: DELIVERY' . ($q['frete'] > 0 ? ' (frete ' . brl($q['frete']) . ')' : ' (frete grátis)') : 'Entrega: RETIRADA na loja')
+        . ($q['cupom_ok'] ? "\nCupom " . $q['cupom']['codigo'] . ': -' . brl($q['desconto']) : '');
+    $desc = "Pedido feito pelo site\n" . implode("\n", $linhas) . ($obs !== '' ? "\nObservações: $obs" : '') . "\n" . $extra . ($delivery ? "\nEndereço: $endereco" : '');
     $pdo->beginTransaction();
     try {
         // cliente: reaproveita o cadastro que tiver o mesmo telefone; senão cria
         $cid = null;
-        $q = $pdo->prepare("SELECT id, endereco FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(telefone,' ',''),'-',''),'(',''),')',''),'+','') LIKE ? ORDER BY id LIMIT 1");
-        $q->execute(['%' . substr($dig, -8)]);
-        if ($c = $q->fetch()) {
+        $cq = $pdo->prepare("SELECT id, endereco FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(telefone,' ',''),'-',''),'(',''),')',''),'+','') LIKE ? ORDER BY id LIMIT 1");
+        $cq->execute(['%' . substr($dig, -8)]);
+        if ($c = $cq->fetch()) {
             $cid = (int)$c['id'];
-            if (trim((string)$c['endereco']) === '') $pdo->prepare('UPDATE clientes SET endereco=? WHERE id=?')->execute([$endereco, $cid]);
+            if ($endereco !== '' && trim((string)$c['endereco']) === '') $pdo->prepare('UPDATE clientes SET endereco=? WHERE id=?')->execute([$endereco, $cid]);
         } else {
             $pdo->prepare('INSERT INTO clientes (nome, telefone, endereco) VALUES (?,?,?)')->execute([$nome, mb_substr($telefone, 0, 30), $endereco]);
             $cid = (int)$pdo->lastInsertId();
         }
-        $pdo->prepare("INSERT INTO pedidos (cliente_id, cliente_nome, descricao, data_entrega, valor, origem, telefone_contato, endereco_entrega) VALUES (?,?,?,?,?,'Site',?,?)")
-            ->execute([$cid, $nome, $desc, $data, round($total, 2), mb_substr($telefone, 0, 30), $endereco]);
+        if ($q['cupom_ok']) {   // conta o uso do cupom (e barra se alguém usou o último agora há pouco)
+            $u = $pdo->prepare('UPDATE loja_cupons SET usos = usos + 1 WHERE id = ? AND ativo = 1 AND (limite IS NULL OR usos < limite)');
+            $u->execute([(int)$q['cupom']['id']]);
+            if ($u->rowCount() !== 1) throw new RuntimeException('O cupom acabou de esgotar. Remova o cupom para continuar.');
+        }
+        $pdo->prepare("INSERT INTO pedidos (cliente_id, cliente_nome, descricao, data_entrega, valor, desconto, origem, telefone_contato, endereco_entrega, entrega_tipo) VALUES (?,?,?,?,?,?,'Site',?,?,?)")
+            ->execute([$cid, $nome, $desc, $data, $q['total'], $q['desconto'], mb_substr($telefone, 0, 30), $endereco !== '' ? $endereco : null, $delivery ? 'Delivery' : 'Retirada']);
         $numero = (int)$pdo->lastInsertId();
         $ii = $pdo->prepare('INSERT INTO pedido_itens (pedido_id, produto_id, descricao, quantidade, valor_unit) VALUES (?,?,?,?,?)');
         $ia = $pdo->prepare('INSERT INTO pedido_artes (pedido_id, arquivo, rotulo) VALUES (?,?,?)');
@@ -91,20 +95,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ii->execute([$numero, $it['pid'], $it['nome'], $it['qtd'], $it['unit']]);
             if ($it['arte']) $ia->execute([$numero, $it['arte'], mb_substr($it['nome'], 0, 160)]);
         }
+        if ($q['frete'] > 0) $ii->execute([$numero, null, 'Frete (delivery)', 1, $q['frete']]);
         $pdo->commit();
+    } catch (RuntimeException $x) {
+        $pdo->rollBack(); $limpa(); $resp(false, $x->getMessage());
     } catch (Throwable $x) {
         $pdo->rollBack(); $limpa();
         $resp(false, 'Não foi possível registrar o pedido agora. Tente de novo em instantes.');
     }
     loja_limite_marcar($pdo, 'pedido');
     $zapTxt = "Olá! Acabei de fazer o pedido nº $numero na loja online (" . $nome . "). Podem confirmar?";
-    $resp(true, 'Pedido recebido!', ['numero' => $numero, 'total' => round($total, 2), 'whats' => loja_whats_link($pdo, $zapTxt)]);
+    $resp(true, 'Pedido recebido!', ['numero' => $numero, 'total' => $q['total'], 'whats' => loja_whats_link($pdo, $zapTxt)]);
 }
 
 /* ---------- Página ---------- */
 $produtos = $ativa ? loja_produtos($pdo) : [];
-$dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'produtos' => array_map(fn($p) => [
-    'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => (float)$p['valor_venda'],
+$cfgE = loja_entrega_cfg($pdo);
+$dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS,
+  'entrega' => ['retirada' => $cfgE['retirada'], 'delivery' => $cfgE['delivery'], 'frete' => $cfgE['frete'], 'gratis' => $cfgE['gratis'], 'infoRetirada' => $cfgE['info_retirada'], 'infoDelivery' => $cfgE['info_delivery']],
+  'produtos' => array_map(fn($p) => [
+    'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => preco_loja($p)['preco'], 'de' => preco_loja($p)['de'], 'ate' => preco_loja($p)['ate'],
     'foto' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=1&v=' . substr($p['foto'], 0, 8) : null,        // 640 px (vitrine, carrinho)
     'fotoG' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=2&v=' . substr($p['foto'], 0, 8) : null,      // 1200 px (detalhe)
     'credito' => $p['foto'] ? (string)($p['foto_credito'] ?? '') : '',
@@ -137,17 +147,18 @@ loja_cabecalho($ativa ? 'loja' : '');
   <section aria-labelledby="hProd">
     <h2 class="fs-5 fw-bold mb-3" id="hProd">Escolha um produto</h2>
     <div class="row g-3" id="vitrine">
-      <?php foreach ($produtos as $i => $p): ?>
+      <?php foreach ($produtos as $i => $p): $pl = preco_loja($p); ?>
         <div class="col-6 col-md-4 col-lg-3">
           <article class="lj-card h-100">
             <button type="button" class="lj-foto" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>">
               <?php if ($p['foto']): ?><img src="loja_foto.php?p=<?= (int)$p['id'] ?>&amp;g=1&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="<?= e($p['nome']) ?>" loading="<?= $i < 4 ? 'eager' : 'lazy' ?>" decoding="async" width="320" height="320">
               <?php else: ?><span class="lj-sem-foto"><i class="bi bi-gift" aria-hidden="true"></i></span><?php endif; ?>
+              <?php if ($pl['de']): ?><span class="lj-oferta">-<?= (int)round(100 - $pl['preco'] / $pl['de'] * 100) ?>%</span><?php endif; ?>
             </button>
             <div class="lj-corpo">
               <h3 class="lj-nome"><button type="button" class="lj-nome-btn" data-detalhe="<?= (int)$p['id'] ?>"><?= e($p['nome']) ?></button></h3>
               <?php if ($p['descricao']): ?><p class="lj-desc"><?= e($p['descricao']) ?></p><?php endif; ?>
-              <div class="lj-preco"><?= $p['valor_venda'] > 0 ? brl($p['valor_venda']) : 'Sob consulta' ?></div>
+              <div class="lj-preco"><?php if ($pl['de']): ?><s class="lj-de"><?= brl($pl['de']) ?></s> <?= brl($pl['preco']) ?><?php else: ?><?= $pl['preco'] > 0 ? brl($pl['preco']) : 'Sob consulta' ?><?php endif; ?></div>
               <div class="d-flex gap-2 mt-auto">
                 <button type="button" class="btn btn-outline-primary btn-sm lj-b-det" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>"><i class="bi bi-eye" aria-hidden="true"></i><span> Detalhes</span></button>
                 <button type="button" class="btn btn-primary btn-sm flex-grow-1" data-produto="<?= (int)$p['id'] ?>" aria-label="Escolher <?= e($p['nome']) ?>"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher</button>
@@ -186,7 +197,8 @@ loja_cabecalho($ativa ? 'loja' : '');
             <div class="col-12 col-md-6"><div class="lj-det-foto" id="dtFoto"></div><div class="form-text mt-1" id="dtCredito" hidden></div></div>
             <div class="col-12 col-md-6">
               <h3 class="fs-4 fw-bold mb-1" id="dtNome"></h3>
-              <div class="fs-4 fw-bold mb-2" style="color:var(--gold)" id="dtPreco"></div>
+              <div class="fs-4 fw-bold mb-0" style="color:var(--gold)" id="dtPreco"></div>
+              <div class="small mb-2" id="dtPromo" hidden></div>
               <p class="mb-2" id="dtDesc"></p>
               <div class="lj-det-texto" id="dtDetalhes" hidden></div>
               <ul class="lj-det-pontos list-unstyled small text-secondary mt-3 mb-0">
@@ -254,12 +266,30 @@ loja_cabecalho($ativa ? 'loja' : '');
             <p class="form-text mb-0" id="cartAviso">Itens “a combinar” não entram no total. O valor final é confirmado por nós depois.</p>
           </div>
           <form id="paneDados" hidden novalidate autocomplete="on">
-            <p class="text-secondary small">Quase lá! Precisamos destes dados para entrar em contato e entregar seu pedido.</p>
+            <p class="text-secondary small">Quase lá! Precisamos destes dados para entrar em contato e combinar a entrega do seu pedido.</p>
+            <fieldset class="mb-3" id="grpEntrega">
+              <legend class="form-label fs-6">Como você quer receber? <span class="text-danger" aria-hidden="true">*</span></legend>
+              <div class="d-grid gap-2" id="entOpcoes">
+                <label class="lj-op" id="opRetirada"><input class="form-check-input" type="radio" name="entrega" value="Retirada"><span><b><i class="bi bi-shop" aria-hidden="true"></i> Retirar na loja</b><small class="d-block text-secondary">Sem custo de entrega</small></span></label>
+                <label class="lj-op" id="opDelivery"><input class="form-check-input" type="radio" name="entrega" value="Delivery"><span><b><i class="bi bi-truck" aria-hidden="true"></i> Delivery</b><small class="d-block text-secondary" id="opDelivInfo"></small></span></label>
+              </div>
+              <div class="form-text" id="entInfo"></div>
+            </fieldset>
             <div class="mb-3"><label class="form-label" for="fNome">Nome completo <span class="text-danger" aria-hidden="true">*</span></label><input class="form-control" id="fNome" name="nome" autocomplete="name" maxlength="120" required></div>
             <div class="mb-3"><label class="form-label" for="fTel">Telefone / WhatsApp com DDD <span class="text-danger" aria-hidden="true">*</span></label><input class="form-control" id="fTel" name="telefone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="(98) 91234-5678" required></div>
-            <div class="mb-3"><label class="form-label" for="fEnd">Endereço completo <span class="text-danger" aria-hidden="true">*</span></label><textarea class="form-control" id="fEnd" name="endereco" rows="3" maxlength="400" autocomplete="street-address" placeholder="Rua, número, bairro, cidade e ponto de referência" required></textarea></div>
+            <div class="mb-3" id="grpEnd"><label class="form-label" for="fEnd">Endereço para entrega <span class="text-danger" aria-hidden="true">*</span></label><textarea class="form-control" id="fEnd" name="endereco" rows="3" maxlength="400" autocomplete="street-address" placeholder="Rua, número, bairro, cidade e ponto de referência" required></textarea></div>
             <div class="mb-3"><label class="form-label" for="fData">Para quando você precisa? <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="fData" name="data_desejada" type="date"></div>
             <div class="mb-3"><label class="form-label" for="fObs">Observações <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="fObs" name="obs" rows="2" maxlength="500"></textarea></div>
+            <div class="mb-3"><label class="form-label" for="fCupom">Cupom de desconto <span class="text-secondary fw-normal">(opcional)</span></label>
+              <div class="input-group"><input class="form-control text-uppercase" id="fCupom" name="cupom" maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn btn-outline-primary" type="button" id="btnCupom">Aplicar</button></div>
+              <div class="form-text" id="cupomMsg" role="status"></div></div>
+            <div class="lj-resumo" id="resumo" aria-live="polite">
+              <div><span>Produtos</span><span id="rsSub"></span></div>
+              <div id="rsDescL" hidden><span>Desconto</span><span class="text-success" id="rsDesc"></span></div>
+              <div id="rsFreteL" hidden><span>Frete</span><span id="rsFrete"></span></div>
+              <div class="lj-resumo-total"><span>Total</span><span id="rsTotal"></span></div>
+              <div class="form-text" id="rsAviso"></div>
+            </div>
             <div class="lj-armadilha" aria-hidden="true"><label>Não preencha este campo <input name="empresa" tabindex="-1" autocomplete="off"></label></div>
           </form>
           <div class="alert alert-danger mt-3 mb-0" id="cartErro" role="alert" hidden></div>
@@ -268,6 +298,7 @@ loja_cabecalho($ativa ? 'loja' : '');
             <h3 class="fs-4 mt-2">Pedido recebido!</h3>
             <p class="mb-1">O número do seu pedido é</p>
             <div class="lj-numero" id="okNumero">#0</div>
+            <div class="fw-bold mt-1" id="okTotal"></div>
             <p class="text-secondary small mt-2">Guarde este número. Com ele e o seu telefone você acompanha cada etapa do pedido.</p>
             <div class="d-grid gap-2 mt-3">
               <a class="btn btn-primary" id="okAcompanhar" href="acompanhar.php"><i class="bi bi-search" aria-hidden="true"></i> Acompanhar meu pedido</a>

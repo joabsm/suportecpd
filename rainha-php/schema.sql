@@ -56,6 +56,8 @@ CREATE TABLE produtos (
   valor_custo DECIMAL(10,2) NOT NULL DEFAULT 0,
   valor_venda DECIMAL(10,2) NOT NULL DEFAULT 0,
   descricao VARCHAR(200) NULL,
+  preco_promo DECIMAL(10,2) NULL,    -- preço promocional na loja online
+  promo_ate DATE NULL,               -- última data da promoção (vazio = sem fim)
   detalhes TEXT NULL,                -- texto longo mostrado na loja online (tamanho, material, prazo...)
   foto VARCHAR(80) NULL,
   foto_credito VARCHAR(255) NULL,   -- crédito do autor quando a foto veio da internet (CC BY)
@@ -109,10 +111,26 @@ CREATE TABLE pedidos (
   origem VARCHAR(10) NOT NULL DEFAULT 'Painel',   -- 'Site' = pedido feito pelo cliente na loja online
   telefone_contato VARCHAR(30) NULL,               -- telefone informado no pedido do site (usado no acompanhamento)
   endereco_entrega TEXT NULL,
+  entrega_tipo VARCHAR(10) NULL,                  -- 'Retirada' ou 'Delivery' (pedidos da loja online)
+  arte_visao VARCHAR(12) NOT NULL DEFAULT 'foto', -- como o cliente vê a arte: 'foto' = só a imagem; caneca/copo/garrafa/termico = em 3D
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
   FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE loja_cupons (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  codigo VARCHAR(30) NOT NULL,
+  tipo VARCHAR(8) NOT NULL DEFAULT 'percent',   -- 'percent' (%) ou 'valor' (R$)
+  valor DECIMAL(10,2) NOT NULL DEFAULT 0,
+  minimo DECIMAL(10,2) NOT NULL DEFAULT 0,      -- pedido mínimo para usar
+  valido_ate DATE NULL,
+  limite INT NULL,                              -- quantas vezes pode ser usado (vazio = sem limite)
+  usos INT NOT NULL DEFAULT 0,
+  ativo TINYINT(1) NOT NULL DEFAULT 1,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_cupom_codigo (codigo)
 ) ENGINE=InnoDB;
 
 CREATE TABLE pedido_artes (
@@ -121,6 +139,18 @@ CREATE TABLE pedido_artes (
   arquivo VARCHAR(80) NOT NULL,       -- imagem enviada pelo cliente na loja (pasta uploads)
   rotulo VARCHAR(160) NULL,            -- a que produto do pedido a arte se refere
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE push_inscricoes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  endpoint_hash CHAR(64) NOT NULL,
+  endpoint VARCHAR(600) NOT NULL,     -- aparelho do cliente que pediu avisos de status (notificação push)
+  p256dh VARCHAR(120) NOT NULL,
+  auth VARCHAR(60) NOT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_push (pedido_id, endpoint_hash),
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 

@@ -29,6 +29,17 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
 .lj-det-texto{white-space:pre-line;word-break:break-word;background:var(--bg2);border-radius:12px;padding:12px;font-size:.92rem}
 .lj-det-pontos li{display:flex;gap:8px;margin-bottom:6px}
 .lj-det-pontos i{color:var(--pri)}
+.lj-foto{position:relative}
+.lj-oferta{position:absolute;top:8px;left:8px;background:#d62839;color:#fff;font-weight:800;font-size:.8rem;padding:3px 9px;border-radius:999px;box-shadow:0 2px 6px #0003}
+.lj-de{color:var(--mut);font-weight:400;font-size:.82rem}
+.lj-op{display:flex;gap:12px;align-items:flex-start;padding:12px;border:2px solid var(--bd);border-radius:12px;background:#fff;cursor:pointer;min-height:56px}
+.lj-op input{margin-top:4px;flex:0 0 auto}
+.lj-op.on{border-color:var(--pri);background:#fff5f9}
+.lj-op:focus-within{outline:3px solid #c2336a55}
+.lj-uma .lj-op input{display:none}
+.lj-resumo{background:var(--bg2);border-radius:12px;padding:12px;font-size:.95rem}
+.lj-resumo>div{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
+.lj-resumo-total{border-top:1px solid var(--bd);margin-top:4px;padding-top:6px!important;font-size:1.15rem;font-weight:800;color:var(--pri)}
 .lj-rodape{margin-top:32px;text-align:center;color:var(--mut);font-size:.9rem}
 .lj-mini{width:72px;height:72px;flex:0 0 72px;border-radius:12px;overflow:hidden;background:var(--bg2);display:grid;place-items:center;color:var(--pri)}
 .lj-mini img{width:100%;height:100%;object-fit:cover}
@@ -68,3 +79,5 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
   .lj-det-foto img{max-height:48vh}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.lj-arte-img{display:block;width:100%;padding:0;border:1px solid var(--bd);border-radius:12px;background:#fff;overflow:hidden;cursor:zoom-in}
+.lj-arte-img img{display:block;width:100%;max-height:340px;object-fit:contain;background:#fff}

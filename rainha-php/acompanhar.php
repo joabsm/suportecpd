@@ -3,11 +3,12 @@
 define('PUBLICA', 1);
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
+require __DIR__ . '/includes/webpush.php';
 
 $loja = 'Rainha dos Personalizados';
 $numero = (int)($_POST['numero'] ?? $_GET['n'] ?? 0);
 $tel = post('telefone');
-$erro = ''; $o = null; $itens = [];
+$erro = ''; $okMsg = ''; $o = null; $itens = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
@@ -17,12 +18,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($numero < 1 || strlen(so_digitos($tel)) < 8) {
             $erro = 'Informe o número do pedido e o telefone que você usou ao fazer o pedido.';
         } else {
-            $s = $pdo->prepare("SELECT p.id, p.cliente_nome, p.status, p.valor, p.data_entrega, p.criado_em, p.telefone_contato, c.telefone AS tel_cliente,
+            $s = $pdo->prepare("SELECT p.id, p.cliente_nome, p.status, p.valor, p.desconto, p.data_entrega, p.criado_em, p.telefone_contato, p.entrega_tipo, p.arte_arquivo, p.arte_status, p.arte_visao, c.telefone AS tel_cliente,
                 COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
                 FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id WHERE p.id = ?");
             $s->execute([$numero]);
             $r = $s->fetch();
             if ($r && (tel_confere($tel, (string)$r['telefone_contato']) || tel_confere($tel, (string)$r['tel_cliente']))) {
+                if (post('acao') === 'aprovar' && $r['arte_arquivo'] && $r['arte_status'] === 'Enviada') {   // a cliente aprova a arte
+                    $pdo->prepare("UPDATE pedidos SET arte_status='Aprovada' WHERE id=? AND arte_status='Enviada'")->execute([$numero]);
+                    $r['arte_status'] = 'Aprovada'; $okMsg = 'Arte aprovada! Obrigada. Já podemos seguir com a produção.';
+                }
                 $o = $r;
                 $q = $pdo->prepare('SELECT descricao, quantidade, valor_unit FROM pedido_itens WHERE pedido_id=? ORDER BY id');
                 $q->execute([$numero]);
@@ -36,7 +41,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 } else {
     try { $loja = config_wa($pdo)['loja']; } catch (Throwable) {}
 }
-try { $zapLoja = loja_whatsapp($pdo); } catch (Throwable) { $zapLoja = ''; }
+try { $zapLoja = loja_whatsapp($pdo); $cfgE = loja_entrega_cfg($pdo); } catch (Throwable) { $zapLoja = ''; $cfgE = ['info_retirada' => '']; }
+try { $vapid = $o ? (wp_chaves($pdo)['pub'] ?? '') : ''; } catch (Throwable) { $vapid = ''; }
 
 loja_pagina_inicio('Acompanhar pedido · ' . $loja, '<meta name="robots" content="noindex">');
 loja_cabecalho('acompanhar');
@@ -65,7 +71,7 @@ loja_cabecalho('acompanhar');
       elseif ($o['status'] === 'Saiu para entrega') $rotulos[3] = 'Saiu para entrega';
       $saldo = round((float)$o['valor'] - (float)$o['pago'], 2);
   ?>
-  <section class="cardx" aria-labelledby="hPed" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-numero="<?= (int)$o['id'] ?>">
+  <section class="cardx" aria-labelledby="hPed" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-numero="<?= (int)$o['id'] ?>" data-arte="<?= e(($o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true)) ? $o['arte_status'] . substr((string)$o['arte_arquivo'], 0, 8) : '') ?>">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
       <div><h2 class="fs-5 fw-bold mb-0" id="hPed">Pedido nº <?= (int)$o['id'] ?></h2><div class="small text-secondary">Feito em <?= dt(substr((string)$o['criado_em'], 0, 10)) ?> · <?= e(explode(' ', trim($o['cliente_nome']))[0]) ?></div></div>
       <span class="badge text-bg-<?= $o['status'] === 'Entregue' ? 'success' : 'primary' ?> fs-6"><?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?></span>
@@ -81,13 +87,40 @@ loja_cabecalho('acompanhar');
       <?php foreach ($itens as $i): ?><li class="d-flex justify-content-between gap-2 py-1 border-bottom"><span><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><span class="text-nowrap"><?= $i['valor_unit'] > 0 ? brl($i['quantidade'] * $i['valor_unit']) : 'a combinar' ?></span></li><?php endforeach; ?>
     </ul>
     <dl class="row mb-0 small">
+      <?php if ($o['desconto'] > 0): ?><dt class="col-6 col-sm-4">Desconto</dt><dd class="col-6 col-sm-8 mb-1 text-success">-<?= brl($o['desconto']) ?></dd><?php endif; ?>
       <dt class="col-6 col-sm-4">Total</dt><dd class="col-6 col-sm-8 mb-1"><?= $o['valor'] > 0 ? '<b>' . brl($o['valor']) . '</b>' : 'a combinar' ?></dd>
       <?php if ($o['valor'] > 0 && $o['pago'] > 0): ?><dt class="col-6 col-sm-4">Já pago</dt><dd class="col-6 col-sm-8 mb-1"><?= brl($o['pago']) ?></dd>
         <dt class="col-6 col-sm-4">Falta pagar</dt><dd class="col-6 col-sm-8 mb-1"><?= $saldo > 0 ? '<b>' . brl($saldo) . '</b>' : 'nada, está tudo pago' ?></dd><?php endif; ?>
+      <?php if ($o['entrega_tipo']): ?><dt class="col-6 col-sm-4">Entrega</dt><dd class="col-6 col-sm-8 mb-1"><?= $o['entrega_tipo'] === 'Delivery' ? 'Delivery (entregamos no seu endereço)' : 'Retirada na loja' ?><?= $o['entrega_tipo'] === 'Retirada' && !empty($cfgE['info_retirada']) ? '<br><span class="text-secondary">' . e($cfgE['info_retirada']) . '</span>' : '' ?></dd><?php endif; ?>
       <dt class="col-6 col-sm-4">Previsão</dt><dd class="col-6 col-sm-8 mb-0"><?= $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar' ?></dd>
     </dl>
     <?php if ($zapLoja !== ''): ?><a class="btn btn-success w-100 mt-3" href="<?= e(wa_link($zapLoja, 'Olá! Gostaria de falar sobre o meu pedido nº ' . (int)$o['id'] . '.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Falar sobre este pedido</a><?php endif; ?>
   </section>
+  <?php
+    $temArte = $o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true);
+    if ($temArte):
+        $urlArte = 'arte_publica.php?f=' . rawurlencode($o['arte_arquivo']) . '&g=1';
+        $em3d = isset(LOJA_VISOES[$o['arte_visao']]) && $o['arte_visao'] !== 'foto';
+  ?>
+  <section class="cardx mt-3" id="secArte" aria-labelledby="hArte">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h3 class="fs-6 fw-bold mb-0" id="hArte"><i class="bi bi-palette" aria-hidden="true"></i> Arte do seu pedido</h3>
+      <?= $o['arte_status'] === 'Aprovada' ? '<span class="badge text-bg-success"><i class="bi bi-check-lg" aria-hidden="true"></i> Arte aprovada</span>' : '<span class="badge text-bg-warning">Aguardando a sua aprovação</span>' ?>
+    </div>
+    <?php if ($okMsg): ?><div class="alert alert-success py-2" role="status"><?= e($okMsg) ?></div><?php endif; ?>
+    <p class="small text-secondary mb-2"><?= $o['arte_status'] === 'Aprovada' ? 'Você aprovou esta arte. Se precisar de qualquer ajuste, fale com a gente.' : 'Veja com atenção: nome, cores e textos. Se estiver tudo certo, toque em “Aprovar arte”. Se quiser mudar algo, toque em “Pedir ajuste”.' ?></p>
+    <button type="button" class="lj-arte-img" data-ampliar="<?= e($urlArte) ?>" aria-label="Ampliar a arte do pedido"><img src="<?= e($urlArte) ?>" alt="Arte do pedido nº <?= (int)$o['id'] ?>" loading="lazy"></button>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+      <?php if ($em3d): ?><button type="button" class="btn btn-primary" data-ver3d data-src="<?= e($urlArte) ?>" data-modelo="<?= e($o['arte_visao']) ?>"><i class="bi bi-badge-3d" aria-hidden="true"></i> Ver em 3D</button><?php endif; ?>
+      <?php if ($o['arte_status'] === 'Enviada'): ?>
+        <form method="post" class="d-inline"><?= csrf_field() ?><input type="hidden" name="acao" value="aprovar"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
+          <button class="btn btn-success"><i class="bi bi-check-circle" aria-hidden="true"></i> Aprovar arte</button></form>
+        <?php if ($zapLoja !== ''): ?><a class="btn btn-outline-secondary" href="<?= e(wa_link($zapLoja, 'Olá! Sobre a arte do meu pedido nº ' . (int)$o['id'] . ': gostaria de pedir um ajuste. ')) ?>" target="_blank" rel="noopener"><i class="bi bi-chat-dots" aria-hidden="true"></i> Pedir ajuste</a><?php endif; ?>
+      <?php endif; ?>
+    </div>
+    <?php if ($em3d): ?><div class="form-text mt-2">A visão em 3D é uma simulação para você imaginar o resultado. Pode haver pequenas diferenças no produto final.</div><?php endif; ?>
+  </section>
+  <?php endif; ?>
   <?php endif; ?>
   </div>
   <?php if ($o && $o['status'] !== 'Entregue'): ?>
@@ -114,36 +147,102 @@ loja_cabecalho('acompanhar');
   } catch (e) {}
 })();
 </script>
+<?php if ($o): ?>
+<!-- Arte ampliada / em 3D (fica fora da área que se atualiza sozinha) -->
+<div class="modal fade" id="mArte" tabindex="-1" aria-labelledby="mArteT" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="mArteT">Arte do pedido</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body">
+      <div id="arteImgBox" class="text-center"><img id="arteGrande" class="img-fluid" alt="Arte do pedido ampliada"></div>
+      <div id="arte3dBox" hidden>
+        <div id="cena3d" class="rounded-3 overflow-hidden" style="height:min(60vh,440px);background:#fdeeea;touch-action:none" role="img" aria-label="Simulação em 3D da arte no produto. Arraste para girar."></div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+          <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="auto3d" checked><label class="form-check-label" for="auto3d">Girar sozinho</label></div>
+          <div class="form-text mb-0" id="msg3d" role="status">Arraste para girar o produto.</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button></div>
+  </div></div>
+</div>
+<script>
+// Arte: ampliar a imagem ou ver em 3D (o 3D só é carregado quando a cliente toca em "Ver em 3D")
+(() => {
+  const $ = id => document.getElementById(id), modal = $('mArte'), M = new bootstrap.Modal(modal);
+  let mock = null, abrindo = false;
+  const carregarScript = src => new Promise((ok, no) => { if (window.RainhaMockup3D) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Não consegui carregar o 3D.')); document.head.append(s); });
+  const fechar3d = () => { if (mock) { try { mock.destruir(); } catch (e) {} mock = null; } };
+  modal.addEventListener('hidden.bs.modal', fechar3d);
+  $('auto3d').onchange = () => mock && mock.girarSozinho($('auto3d').checked);
+  document.addEventListener('click', async ev => {
+    const a = ev.target.closest('[data-ampliar]');
+    if (a) { fechar3d(); $('arteGrande').src = a.dataset.ampliar; $('arteImgBox').hidden = false; $('arte3dBox').hidden = true; $('mArteT').textContent = 'Arte do pedido'; M.show(); return; }
+    const b = ev.target.closest('[data-ver3d]');
+    if (!b || abrindo) return;
+    abrindo = true; fechar3d();
+    $('arteGrande').src = b.dataset.src; $('mArteT').textContent = 'Sua arte em 3D';
+    $('arteImgBox').hidden = true; $('arte3dBox').hidden = false; $('msg3d').textContent = 'Carregando o 3D…';
+    M.show();
+    try {
+      const c = document.createElement('canvas');
+      if (!(c.getContext('webgl2') || c.getContext('webgl'))) throw new Error('Este aparelho não liberou o 3D.');
+      await carregarScript('assets/mockup3d.bundle.js');
+      await new Promise(r => { if (modal.classList.contains('show')) setTimeout(r, 250); else modal.addEventListener('shown.bs.modal', () => setTimeout(r, 100), {once: true}); });
+      mock = await window.RainhaMockup3D.criarMockup($('cena3d'), {src: b.dataset.src, modelo: b.dataset.modelo, cor: '#ffffff'});
+      mock.girarSozinho($('auto3d').checked); $('msg3d').textContent = 'Arraste para girar o produto.';
+    } catch (e) {   // sem 3D: mostra a imagem
+      $('arteImgBox').hidden = false; $('arte3dBox').hidden = true; $('mArteT').textContent = 'Arte do pedido';
+    }
+    abrindo = false;
+  });
+})();
+</script>
+<?php endif; ?>
 <?php if ($o && $o['status'] !== 'Entregue'): ?>
 <script>
-// Atualização automática: confere o andamento a cada 30 s e, se mudou, mostra o aviso (e uma notificação, se a cliente permitir)
+// Avisos: a página se atualiza sozinha (30 s) e, se a cliente ativar, recebe notificação push do navegador mesmo com a página fechada
 (() => {
   const box = document.getElementById('resultado'), form = document.getElementById('formAcomp');
   let sec = box.querySelector('[data-status]'); if (!sec) return;
-  let status = sec.dataset.status, tentativas = 0, parar = false;
-  const dados = new FormData(form);                       // número + telefone do momento em que a página abriu
+  let status = sec.dataset.status, arte = sec.dataset.arte || '', tentativas = 0, parar = false;
+  const dados = new FormData(form);                       // número + telefone (+ token) do momento em que a página abriu
+  const VAPID = <?= json_encode($vapid) ?>;
   const btn = document.getElementById('btnNotif'), info = document.getElementById('notifInfo'), mudou = document.getElementById('mudou');
   const temNotif = 'Notification' in window;
   const sw = ('serviceWorker' in navigator) ? navigator.serviceWorker.register('assets/loja-sw.js').catch(() => null) : Promise.resolve(null);
+  let pushOk = false;
 
-  function estadoAvisos() {
-    if (!temNotif) { btn.hidden = true; return; }
-    const p = Notification.permission;
-    btn.hidden = p !== 'default';
-    if (p === 'granted') info.textContent = 'Avisos ligados: você recebe uma notificação quando o status mudar, desde que esta página continue aberta.';
-    else if (p === 'denied') info.textContent = 'As notificações estão bloqueadas neste navegador. A página continua se atualizando sozinha enquanto estiver aberta.';
-  }
-  btn.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} estadoAvisos(); };
-  estadoAvisos();
-
-  // O service worker fica em assets/, fora do "escopo" desta página: por isso não dá para usar navigator.serviceWorker.ready; espera ele ativar.
+  const b64ParaBytes = s => { const p = '='.repeat((4 - s.length % 4) % 4), r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  // O service worker fica em assets/, fora do "escopo" desta página: por isso espera ele ativar em vez de usar serviceWorker.ready
   async function swPronto() {
     const reg = await sw; if (!reg) return null;
     if (reg.active) return reg;
     const w = reg.installing || reg.waiting; if (!w) return null;
-    return new Promise(res => { const t = setTimeout(() => res(null), 4000); w.addEventListener('statechange', () => { if (w.state === 'activated') { clearTimeout(t); res(reg); } }); });
+    return new Promise(res => { const t = setTimeout(() => res(null), 5000); w.addEventListener('statechange', () => { if (w.state === 'activated') { clearTimeout(t); res(reg); } }); });
   }
-  async function notificar(titulo, corpo) {
+  function estadoAvisos() {
+    if (!temNotif) { btn.hidden = true; info.textContent = 'Este navegador não permite notificações. A página continua se atualizando sozinha enquanto estiver aberta.'; return; }
+    const p = Notification.permission;
+    btn.hidden = p !== 'default';
+    if (p === 'granted') info.textContent = pushOk ? 'Avisos ativados neste aparelho: você recebe uma notificação quando o status mudar ou a arte ficar pronta, mesmo com esta página fechada.' : 'Avisos ligados: você recebe uma notificação enquanto esta página estiver aberta.';
+    else if (p === 'denied') info.textContent = 'As notificações estão bloqueadas neste navegador. A página continua se atualizando sozinha enquanto estiver aberta.';
+  }
+  async function inscrever() {                            // registra este aparelho no servidor (push de verdade)
+    if (!VAPID || !('PushManager' in window)) return;
+    try {
+      const reg = await swPronto(); if (!reg) return;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ParaBytes(VAPID)});
+      const fd = new FormData(); fd.set('csrf', dados.get('csrf')); fd.set('numero', dados.get('numero')); fd.set('telefone', dados.get('telefone')); fd.set('sub', JSON.stringify(sub));
+      const r = await fetch('push_inscrever.php', {method: 'POST', body: fd, credentials: 'same-origin'});
+      pushOk = r.ok && (await r.json()).ok === true;
+    } catch (e) { pushOk = false; }
+    estadoAvisos();
+  }
+  btn.onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} estadoAvisos(); if (temNotif && Notification.permission === 'granted') inscrever(); };
+  estadoAvisos();
+  if (temNotif && Notification.permission === 'granted') inscrever();
+
+  async function notificar(titulo, corpo) {              // aviso com a página aberta (com push ligado, o mesmo "tag" evita aviso repetido)
     if (!temNotif || Notification.permission !== 'granted') return;
     const op = {body: corpo, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', tag: 'pedido-' + sec.dataset.numero, data: {url: location.href}};
     try { const reg = await swPronto(); if (reg && reg.showNotification) { await reg.showNotification(titulo, op); return; } } catch (e) {}
@@ -156,11 +255,13 @@ loja_cabecalho('acompanhar');
       if (!r.ok) { if (r.status === 419) parar = true; return; }
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       const novo = doc.querySelector('#resultado [data-status]');
-      if (novo && novo.dataset.status !== status) {
-        status = novo.dataset.status;
+      if (novo && (novo.dataset.status !== status || (novo.dataset.arte || '') !== arte)) {
+        const statusMudou = novo.dataset.status !== status, arteNova = (novo.dataset.arte || '').startsWith('Enviada');
+        status = novo.dataset.status; arte = novo.dataset.arte || '';
         box.innerHTML = doc.getElementById('resultado').innerHTML; sec = box.querySelector('[data-status]');
-        mudou.textContent = 'Novidade no seu pedido: ' + sec.dataset.rotulo + '. ' + sec.dataset.texto; mudou.hidden = false;
-        notificar('Pedido nº ' + sec.dataset.numero + ': ' + sec.dataset.rotulo, sec.dataset.texto);
+        const msg = statusMudou ? 'Novidade no seu pedido: ' + sec.dataset.rotulo + '. ' + sec.dataset.texto : 'Sua arte está pronta! Veja abaixo e aprove.';
+        mudou.textContent = msg; mudou.hidden = false;
+        notificar(statusMudou ? 'Pedido nº ' + sec.dataset.numero + ': ' + sec.dataset.rotulo : 'Pedido nº ' + sec.dataset.numero + ': sua arte está pronta!', statusMudou ? sec.dataset.texto : 'Toque para ver e aprovar.');
         if (status === 'Entregue') parar = true;
       }
     } catch (e) { /* sem internet agora: tenta de novo no próximo ciclo */ }

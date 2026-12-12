@@ -5,6 +5,7 @@ require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/arte.php';
 require __DIR__ . '/includes/whats.php';
 require_once __DIR__ . '/includes/loja.php';
+require_once __DIR__ . '/includes/webpush.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -134,7 +135,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $c->execute([$nome]);
         // Arte (imagem) opcional
         $antigo = null;
-        if ($id) { $q = $pdo->prepare('SELECT arte_arquivo FROM pedidos WHERE id=?'); $q->execute([$id]); $antigo = $q->fetchColumn() ?: null; }
+        $antesSt = 'Sem arte';
+        if ($id) { $q = $pdo->prepare('SELECT arte_arquivo, arte_status FROM pedidos WHERE id=?'); $q->execute([$id]); $ra = $q->fetch(); $antigo = ($ra['arte_arquivo'] ?? null) ?: null; $antesSt = $ra['arte_status'] ?? 'Sem arte'; }
         $atual = $antigo; $novaArte = null;
         $arteStatus = in_array(post('arte_status'), ARTE_STATUS, true) ? post('arte_status') : 'Sem arte';
         try {
@@ -143,15 +145,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('pedidos.php'); }
         if (!$atual) $arteStatus = 'Sem arte';
         elseif ($novaArte && $arteStatus === 'Sem arte') $arteStatus = 'Enviada';
-        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra')), $atual, $arteStatus];
+        $visao = isset(LOJA_VISOES[post('arte_visao')]) ? post('arte_visao') : 'foto';
+        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra')), $atual, $arteStatus, $visao];
         $pdo->beginTransaction();
         try {
             if ($id) {
-                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=?, arte_arquivo=?, arte_status=? WHERE id=?')->execute([...$v, $id]);
+                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=?, arte_arquivo=?, arte_status=?, arte_visao=? WHERE id=?')->execute([...$v, $id]);
                 $pdo->prepare('DELETE FROM pedido_itens WHERE pedido_id=?')->execute([$id]);
                 $pedidoId = $id;
             } else {
-                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
+                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status, arte_visao) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
                 $pedidoId = (int)$pdo->lastInsertId();
                 if ($sinal > 0) {
                     $forma = in_array(post('forma_sinal'), FORMAS, true) ? post('forma_sinal') : 'Pix';
@@ -168,6 +171,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($antigo && $antigo !== $atual) arte_apagar($antigo);
         flash('Pedido salvo.');
+        if ($atual && $arteStatus === 'Enviada' && ($novaArte || $antesSt !== 'Enviada') && $pedidoId)
+            push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': sua arte está pronta!', 'Toque para ver e aprovar a arte do seu pedido.');
     } elseif ($a === 'pagar') {
         $o = $pdo->prepare('SELECT valor FROM pedidos WHERE id=?'); $o->execute([$id]);
         $o = $o->fetch();
@@ -196,7 +201,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $pdo->commit();
             flash($msg);
-            if ($mudou) $_SESSION['avisar'] = $id;   // depois do redirecionamento, a tela oferece avisar o cliente no WhatsApp
+            if ($mudou) {
+                $_SESSION['avisar'] = $id;   // depois do redirecionamento, a tela oferece avisar o cliente no WhatsApp
+                push_avisar($pdo, $id, 'Pedido nº ' . $id . ': ' . ($novo === 'Novo' ? 'Recebido' : $novo), LOJA_STATUS_TEXTO[$novo] ?? '');   // e, se ele ativou avisos no navegador, o aviso push vai sozinho
+            }
         } catch (RuntimeException $x) {
             $pdo->rollBack(); flash($x->getMessage(), 'danger');
         } catch (Throwable $x) {
@@ -280,7 +288,7 @@ page_start('Pedidos', 'pedidos');
   <?php foreach ($col as $o):
       $saldo = round($o['valor'] - $o['pago'], 2); ?>
     <article class="cardx">
-      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small><?php if (($o['origem'] ?? '') === 'Site'): ?> <span class="badge text-bg-warning" title="Pedido feito pelo cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?>
+      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small><?php if (($o['origem'] ?? '') === 'Site'): ?> <span class="badge text-bg-warning" title="Pedido feito pelo cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> <span class="badge text-bg-info" title="Entregar no endereço do cliente"><i class="bi bi-truck" aria-hidden="true"></i> Delivery</span><?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> <span class="badge text-bg-secondary" title="O cliente vem buscar na loja"><i class="bi bi-bag-check" aria-hidden="true"></i> Retirada</span><?php endif; ?>
       <?php $its = $itensPorPedido[$o['id']] ?? []; if ($its): ?><div class="d-flex flex-wrap gap-1 mb-1">
         <?php foreach ($its as $i): ?><span class="badge text-bg-light text-wrap text-start"<?= $i['produto_id'] ? ' title="Sai do estoque quando o pedido for entregue"' : '' ?>><?= $i['produto_id'] ? '<i class="bi bi-box-seam" aria-hidden="true"></i> ' : '' ?><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><?php endforeach; ?></div><?php endif; ?>
       <p class="mb-1" style="white-space:pre-wrap"><?= e($o['descricao']) ?></p>
@@ -352,8 +360,12 @@ page_start('Pedidos', 'pedidos');
     <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
     <div class="form-text" id="arteAtual" hidden>Este pedido já tem uma arte. Enviar outra substitui a atual.
       <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
+  <div class="mb-3"><label class="form-label" for="oArteVis">Como a cliente vê a arte no “Acompanhar pedido”</label>
+    <select class="form-select" id="oArteVis" name="arte_visao" aria-describedby="oArteVisAj"><?php foreach (LOJA_VISOES as $k => $x): ?><option value="<?= e($k) ?>"><?= e($x) ?></option><?php endforeach; ?></select>
+    <div class="form-text" id="oArteVisAj">Se o arquivo for <b>só a arte</b>, escolha o produto e a cliente vê em 3D, podendo girar. Se for a <b>foto do produto já com a arte</b>, escolha “Só a imagem”: ela vê a foto como está, sem 3D.</div></div>
   <div class="mb-3"><label class="form-label" for="oArteSt">Status da arte</label>
-    <select class="form-select" id="oArteSt" name="arte_status"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select></div>
+    <select class="form-select" id="oArteSt" name="arte_status" aria-describedby="oArteStAj"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select>
+    <div class="form-text" id="oArteStAj">Com <b>Enviada</b> a cliente passa a ver a arte no acompanhamento e recebe o aviso para aprovar (se ativou os avisos). A cliente também pode aprovar por lá.</div></div>
   <div class="mb-3"><label class="form-label" for="oEnt">Data de entrega</label><input class="form-control" id="oEnt" name="data_entrega" type="date"></div>
   <div class="row g-3 mb-1">
     <div class="col-12 col-sm-4"><label class="form-label" for="pValor">Subtotal (R$)</label><input class="form-control" id="pValor" name="subtotal" type="number" min="0" step="0.01" value="0" inputmode="decimal"></div>

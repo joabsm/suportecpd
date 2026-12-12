@@ -4,6 +4,8 @@ require_once __DIR__ . '/whats.php';
 require_once __DIR__ . '/arte.php';
 
 const LOJA_MAX_ITENS = 12;
+// Como o cliente vê a arte enviada pela Rainha para aprovação ('foto' = só a imagem; os demais = em 3D)
+const LOJA_VISOES = ['caneca' => 'Caneca em 3D', 'copo' => 'Copo long drink em 3D', 'garrafa' => 'Garrafa squeeze em 3D', 'termico' => 'Copo térmico em 3D', 'foto' => 'Só a imagem (foto do produto já com a arte)'];
 // Passos mostrados ao cliente no acompanhamento (o status interno "Aguardando retirada"/"Saiu para entrega" ocupa o 4º passo)
 const LOJA_PASSOS = ['Pedido recebido', 'Em produção', 'Pronto', 'A caminho / para retirar', 'Entregue'];
 const LOJA_STATUS_PASSO = ['Novo' => 0, 'Em produção' => 1, 'Pronto' => 2, 'Aguardando retirada' => 3, 'Saiu para entrega' => 3, 'Entregue' => 4];
@@ -52,10 +54,83 @@ function loja_url(string $arquivo = 'loja.php'): string {
 function loja_frase_acompanhar(int $pedido, bool $lojaLigada): string {
     return $lojaLigada ? 'Acompanhe seu pedido: ' . loja_url('acompanhar.php?n=' . $pedido) : '';
 }
-/** Produtos publicados (os que têm "No catálogo" = Mostrar). */
+/** Produtos publicados (os que têm "No catálogo" = Mostrar). SELECT * para funcionar mesmo se o banco ainda não tiver as colunas novas. */
 function loja_produtos(PDO $pdo): array {
-    try { return $pdo->query('SELECT id, nome, descricao, detalhes, valor_venda, foto, foto_credito FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll(); }
-    catch (Throwable) { return $pdo->query('SELECT id, nome, descricao, valor_venda, foto FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll(); }   // banco ainda sem a coluna "detalhes"/"foto_credito"
+    return $pdo->query('SELECT * FROM produtos WHERE no_catalogo = 1 ORDER BY nome')->fetchAll();
+}
+/** Preço que vale hoje na loja: o promocional (se estiver no prazo e for menor) ou o normal. 'de' = preço normal riscado. */
+function preco_loja(array $p, ?string $hoje = null): array {
+    $v = (float)$p['valor_venda']; $pp = (float)($p['preco_promo'] ?? 0); $ate = $p['promo_ate'] ?? null; $hoje ??= date('Y-m-d');
+    if ($pp > 0 && $pp < $v && (!$ate || $ate >= $hoje)) return ['preco' => round($pp, 2), 'de' => round($v, 2), 'ate' => $ate ?: null];
+    return ['preco' => round($v, 2), 'de' => null, 'ate' => null];
+}
+
+/** Configuração de entrega da loja (Minha loja → Entrega). Sempre há pelo menos uma forma ligada. */
+function loja_entrega_cfg(PDO $pdo): array {
+    $ret = config_get($pdo, 'loja_retirada', '1') === '1'; $del = config_get($pdo, 'loja_delivery', '0') === '1';
+    if (!$ret && !$del) $ret = true;
+    return ['retirada' => $ret, 'delivery' => $del, 'frete' => max(0, (float)config_get($pdo, 'loja_frete', '0')), 'gratis' => max(0, (float)config_get($pdo, 'loja_frete_gratis', '0')),
+        'info_retirada' => config_get($pdo, 'loja_retirada_info'), 'info_delivery' => config_get($pdo, 'loja_delivery_info')];
+}
+function loja_frete_valor(array $cfg, string $entrega, float $baseAposDesconto): float {
+    if ($entrega !== 'Delivery') return 0.0;
+    if ($cfg['gratis'] > 0 && $baseAposDesconto >= $cfg['gratis']) return 0.0;
+    return round($cfg['frete'], 2);
+}
+
+/** Cupom: confere e calcula o desconto sobre o subtotal dos produtos. Devolve ['ok', 'msg', 'desconto', 'cupom']. */
+function loja_cupom_aplicar(PDO $pdo, string $codigo, float $subtotal): array {
+    $codigo = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', $codigo));
+    if ($codigo === '') return ['ok' => false, 'msg' => '', 'desconto' => 0.0, 'cupom' => null];
+    $falha = fn(string $m) => ['ok' => false, 'msg' => $m, 'desconto' => 0.0, 'cupom' => null];
+    try { $q = $pdo->prepare('SELECT * FROM loja_cupons WHERE codigo = ?'); $q->execute([$codigo]); $c = $q->fetch(); }
+    catch (Throwable) { return $falha('Cupons indisponíveis no momento.'); }
+    if (!$c || !(int)$c['ativo']) return $falha('Cupom não encontrado.');
+    if ($c['valido_ate'] && $c['valido_ate'] < date('Y-m-d')) return $falha('Este cupom já venceu.');
+    if ($c['limite'] !== null && (int)$c['usos'] >= (int)$c['limite']) return $falha('Este cupom já foi usado o máximo de vezes.');
+    if ($subtotal <= 0) return $falha('Adicione produtos com valor para usar o cupom.');
+    if ($subtotal + 0.001 < (float)$c['minimo']) return $falha('Este cupom vale para pedidos a partir de ' . brl($c['minimo']) . '.');
+    $d = $c['tipo'] === 'percent' ? $subtotal * min(100, (float)$c['valor']) / 100 : (float)$c['valor'];
+    $d = round(min($d, $subtotal), 2);
+    return ['ok' => true, 'msg' => 'Cupom ' . $codigo . ' aplicado: -' . brl($d), 'desconto' => $d, 'cupom' => $c];
+}
+
+/**
+ * Calcula o pedido da loja SEMPRE a partir do banco (preços, promoções, cupom e frete). Usado na prévia (cotar) e ao finalizar.
+ * $itensIn: [['id'=>, 'qtd'=>, 'nome'=>(sob medida), 'obs'=>], ...]
+ */
+function loja_cotar(PDO $pdo, array $itensIn, string $entrega, string $codigoCupom): array {
+    $r = ['erro' => null, 'itens' => [], 'subtotal' => 0.0, 'desconto' => 0.0, 'frete' => 0.0, 'total' => 0.0, 'cupom' => null, 'cupom_ok' => false, 'cupom_msg' => '', 'entrega' => $entrega];
+    $cfg = loja_entrega_cfg($pdo);
+    if (!in_array($entrega, ['Retirada', 'Delivery'], true)) $entrega = $cfg['delivery'] && !$cfg['retirada'] ? 'Delivery' : 'Retirada';
+    if (($entrega === 'Delivery' && !$cfg['delivery']) || ($entrega === 'Retirada' && !$cfg['retirada'])) { $r['erro'] = 'Essa forma de entrega não está disponível. Escolha outra.'; return $r; }
+    $r['entrega'] = $entrega;
+    if (!$itensIn) { $r['erro'] = 'Seu pedido está vazio. Escolha pelo menos um produto.'; return $r; }
+    if (count($itensIn) > LOJA_MAX_ITENS) { $r['erro'] = 'O pedido pode ter até ' . LOJA_MAX_ITENS . ' itens. Finalize este e faça outro.'; return $r; }
+    $pub = [];
+    foreach (loja_produtos($pdo) as $p) $pub[(int)$p['id']] = $p;
+    foreach (array_values($itensIn) as $i => $it) {
+        if (!is_array($it)) continue;
+        $qtd = max(1, min(999, (int)($it['qtd'] ?? 1)));
+        $pid = (int)($it['id'] ?? 0);
+        if ($pid) {
+            if (!isset($pub[$pid])) { $r['erro'] = 'Um dos produtos não está mais disponível. Atualize a página e escolha de novo.'; return $r; }
+            $nomeI = $pub[$pid]['nome']; $unit = preco_loja($pub[$pid])['preco'];
+        } else {
+            $nomeI = trim(mb_substr((string)($it['nome'] ?? ''), 0, 120));
+            if (mb_strlen($nomeI) < 3) { $r['erro'] = 'Descreva qual produto você quer no pedido sob medida.'; return $r; }
+            $nomeI = 'Sob medida: ' . $nomeI; $unit = 0.0;
+        }
+        $r['itens'][] = ['idx' => $i, 'pid' => $pid ?: null, 'nome' => mb_substr($nomeI, 0, 200), 'qtd' => $qtd, 'unit' => $unit, 'obs' => trim(mb_substr((string)($it['obs'] ?? ''), 0, 500))];
+        $r['subtotal'] += $qtd * $unit;
+    }
+    if (!$r['itens']) { $r['erro'] = 'Seu pedido está vazio. Escolha pelo menos um produto.'; return $r; }
+    $r['subtotal'] = round($r['subtotal'], 2);
+    $c = loja_cupom_aplicar($pdo, $codigoCupom, $r['subtotal']);
+    $r['cupom'] = $c['cupom']; $r['cupom_ok'] = $c['ok']; $r['cupom_msg'] = $c['msg']; $r['desconto'] = $c['desconto'];
+    $r['frete'] = loja_frete_valor($cfg, $entrega, $r['subtotal'] - $r['desconto']);
+    $r['total'] = round($r['subtotal'] - $r['desconto'] + $r['frete'], 2);
+    return $r;
 }
 function loja_pagina_inicio(string $titulo, string $extraHead = ''): void { ?>
 <!doctype html>

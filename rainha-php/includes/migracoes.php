@@ -124,6 +124,14 @@ function lista_migracoes(): array {
             if (!mg_tem_tabela($pdo, 'pedido_artes')) $pdo->exec('CREATE TABLE pedido_artes (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, arquivo VARCHAR(80) NOT NULL, rotulo VARCHAR(160) NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
             if (!mg_tem_tabela($pdo, 'loja_limite')) $pdo->exec('CREATE TABLE loja_limite (id INT AUTO_INCREMENT PRIMARY KEY, ip VARCHAR(45) NOT NULL, tipo VARCHAR(12) NOT NULL, criado_em DATETIME NOT NULL, INDEX (ip, tipo)) ENGINE=InnoDB');
         }],
+        '2026-12-14_loja_entrega_promo_push' => ['Loja: entrega/frete, promoções, cupons, arte em 3D e avisos push', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'pedidos', 'entrega_tipo')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN entrega_tipo VARCHAR(10) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'arte_visao')) $pdo->exec("ALTER TABLE pedidos ADD COLUMN arte_visao VARCHAR(12) NOT NULL DEFAULT 'foto'");
+            if (!mg_tem_coluna($pdo, 'produtos', 'preco_promo')) $pdo->exec('ALTER TABLE produtos ADD COLUMN preco_promo DECIMAL(10,2) NULL');
+            if (!mg_tem_coluna($pdo, 'produtos', 'promo_ate')) $pdo->exec('ALTER TABLE produtos ADD COLUMN promo_ate DATE NULL');
+            if (!mg_tem_tabela($pdo, 'loja_cupons')) $pdo->exec('CREATE TABLE loja_cupons (id INT AUTO_INCREMENT PRIMARY KEY, codigo VARCHAR(30) NOT NULL, tipo VARCHAR(8) NOT NULL DEFAULT \'percent\', valor DECIMAL(10,2) NOT NULL DEFAULT 0, minimo DECIMAL(10,2) NOT NULL DEFAULT 0, valido_ate DATE NULL, limite INT NULL, usos INT NOT NULL DEFAULT 0, ativo TINYINT(1) NOT NULL DEFAULT 1, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_cupom_codigo (codigo)) ENGINE=InnoDB');
+            if (!mg_tem_tabela($pdo, 'push_inscricoes')) $pdo->exec('CREATE TABLE push_inscricoes (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, endpoint_hash CHAR(64) NOT NULL, endpoint VARCHAR(600) NOT NULL, p256dh VARCHAR(120) NOT NULL, auth VARCHAR(60) NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_push (pedido_id, endpoint_hash), FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
+        }],
         '2026-12-13_produto_detalhes' => ['Produtos: campo "detalhes" para a loja online', function (PDO $pdo) {
             if (!mg_tem_coluna($pdo, 'produtos', 'detalhes')) $pdo->exec('ALTER TABLE produtos ADD COLUMN detalhes TEXT NULL');
         }],

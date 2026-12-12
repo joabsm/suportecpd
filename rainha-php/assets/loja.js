@@ -41,7 +41,7 @@
     $('itTitulo').textContent = id ? 'Personalizar produto' : 'Pedido sob medida';
     $('itNome').textContent = id ? atual.nome : 'Pedido sob medida';
     $('itDesc').textContent = atual.desc || '';
-    $('itPreco').textContent = atual.preco > 0 ? brl(atual.preco) : 'Valor a combinar';
+    $('itPreco').innerHTML = atual.de ? `<s class="text-secondary fw-normal small">${brl(atual.de)}</s> ${brl(atual.preco)}` : (atual.preco > 0 ? brl(atual.preco) : 'Valor a combinar');
     $('itFoto').innerHTML = atual.foto ? `<img src="${esc(atual.foto)}" alt="">` : `<i class="bi bi-${id ? 'gift' : 'stars'}" aria-hidden="true"></i>`;
     $('itLivreBox').hidden = !!id; $('itLivre').value = '';
     $('itQtd').value = 1; $('itObs').value = ''; $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true;
@@ -52,7 +52,9 @@
   function abrirDetalhe(id) {
     const p = prods.get(id); if (!p) return;
     $('dtNome').textContent = p.nome;
-    $('dtPreco').textContent = p.preco > 0 ? brl(p.preco) : 'Sob consulta';
+    $('dtPreco').innerHTML = p.de ? `<s class="text-secondary fw-normal fs-6">${brl(p.de)}</s> ${brl(p.preco)}` : (p.preco > 0 ? brl(p.preco) : 'Sob consulta');
+    const pr = $('dtPromo'); pr.hidden = !p.de;
+    if (p.de) pr.innerHTML = `<span class="badge text-bg-danger">Promoção -${Math.round(100 - p.preco / p.de * 100)}%</span>` + (p.ate ? ` <span class="text-secondary">válida até ${p.ate.split('-').reverse().join('/')}</span>` : '');
     $('dtDesc').textContent = p.desc || ''; $('dtDesc').hidden = !p.desc;
     $('dtDetalhes').textContent = p.detalhes || ''; $('dtDetalhes').hidden = !p.detalhes;
     $('dtFoto').innerHTML = p.fotoG ? `<img src="${esc(p.fotoG)}" alt="${esc(p.nome)}" decoding="async">` : '<i class="bi bi-gift" aria-hidden="true"></i>';
@@ -112,6 +114,50 @@
     $('cartTotal').textContent = brl(total());
     $('cartAvancar').disabled = cart.length === 0;
   }
+  /* ---------- Entrega, cupom e resumo (os valores vêm do servidor) ---------- */
+  const E = D.entrega;
+  let cotando = 0;
+  const entregaAtual = () => (document.querySelector('input[name="entrega"]:checked') || {}).value || '';
+  function montarEntrega() {
+    const so = E.retirada !== E.delivery;   // só uma forma disponível: não precisa escolher
+    $('opRetirada').hidden = !E.retirada; $('opDelivery').hidden = !E.delivery;
+    $('opDelivInfo').textContent = E.frete > 0 ? 'Frete ' + brl(E.frete) + (E.gratis > 0 ? ' · grátis em pedidos a partir de ' + brl(E.gratis) : '') : 'Frete grátis';
+    const marcar = E.retirada ? 'Retirada' : 'Delivery';
+    if (!entregaAtual() || (entregaAtual() === 'Retirada' && !E.retirada) || (entregaAtual() === 'Delivery' && !E.delivery)) document.querySelector(`input[name="entrega"][value="${marcar}"]`).checked = true;
+    $('entOpcoes').classList.toggle('lj-uma', so);
+    aplicarEntrega();
+  }
+  function aplicarEntrega() {
+    const d = entregaAtual() === 'Delivery';
+    $('grpEnd').hidden = !d;
+    $('entInfo').textContent = d ? (E.infoDelivery || '') : (E.infoRetirada ? 'Retirada: ' + E.infoRetirada : '');
+    document.querySelectorAll('.lj-op').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+  }
+  async function cotar() {
+    const n = ++cotando;
+    const fd = new FormData(); fd.set('csrf', D.csrf); fd.set('acao', 'cotar'); fd.set('entrega', entregaAtual());
+    fd.set('cupom', $('fCupom').value.trim());
+    fd.set('itens', JSON.stringify(cart.map(i => ({id: i.pid, nome: i.nome, qtd: i.qtd, obs: i.obs}))));
+    try {
+      const r = await fetch('loja.php', {method: 'POST', body: fd, headers: {'Accept': 'application/json'}});
+      const j = await r.json(); if (n !== cotando) return;
+      if (j.msg && !j.ok) { erro($('cartErro'), j.msg); return; }
+      erro($('cartErro'), '');
+      $('rsSub').textContent = brl(j.subtotal);
+      $('rsDescL').hidden = !(j.desconto > 0); $('rsDesc').textContent = '-' + brl(j.desconto);
+      const dl = j.entrega === 'Delivery'; $('rsFreteL').hidden = !dl; $('rsFrete').textContent = j.frete > 0 ? brl(j.frete) : 'Grátis';
+      $('rsTotal').textContent = brl(j.total);
+      const aberto = cart.some(i => !i.preco); $('rsAviso').textContent = aberto ? 'Itens “a combinar” ficam fora do total: o valor deles é confirmado por nós.' : '';
+      const c = $('cupomMsg'); const tem = $('fCupom').value.trim() !== '';
+      c.textContent = tem ? j.cupom_msg : ''; c.className = 'form-text ' + (j.cupom_ok ? 'text-success' : 'text-danger');
+    } catch (e) { /* sem conexão agora: os valores finais são conferidos ao enviar */ }
+  }
+  document.querySelectorAll('input[name="entrega"]').forEach(r => r.addEventListener('change', () => { aplicarEntrega(); cotar(); }));
+  $('btnCupom').onclick = () => { $('fCupom').value = $('fCupom').value.trim().toUpperCase(); cotar(); };
+  $('fCupom').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnCupom').click(); } });
+  $('fCupom').addEventListener('change', () => { $('fCupom').value = $('fCupom').value.trim().toUpperCase(); cotar(); });
+  montarEntrega();
+
   const passo = p => {   // 'itens' | 'dados' | 'ok'
     $('paneItens').hidden = p !== 'itens'; $('paneDados').hidden = p !== 'dados'; $('paneOk').hidden = p !== 'ok';
     $('cartMais').hidden = $('cartAvancar').hidden = p !== 'itens';
@@ -122,7 +168,7 @@
   };
   $('btnCarrinho').onclick = () => { passo('itens'); renderCart(); mCart.show(); };
   $('cartMais').onclick = () => mCart.hide();
-  $('cartAvancar').onclick = () => { passo('dados'); setTimeout(() => $('fNome').focus(), 300); };
+  $('cartAvancar').onclick = () => { passo('dados'); montarEntrega(); cotar(); setTimeout(() => $('fNome').focus(), 300); };
   $('cartVoltar').onclick = () => passo('itens');
   $('okNovo').onclick = () => { mCart.hide(); };
 
@@ -134,7 +180,7 @@
     const dig = tel.replace(/\D/g, '');
     if (nome.split(' ').length < 2 || nome.length < 5) { erro($('cartErro'), 'Informe seu nome completo (nome e sobrenome).'); $('fNome').focus(); return; }
     if (dig.length < 10 || dig.length > 13) { erro($('cartErro'), 'Informe o telefone com DDD, por exemplo (98) 91234-5678.'); $('fTel').focus(); return; }
-    if (end.length < 10) { erro($('cartErro'), 'Informe o endereço completo (rua, número, bairro e cidade).'); $('fEnd').focus(); return; }
+    if (entregaAtual() === 'Delivery' && end.length < 10) { erro($('cartErro'), 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).'); $('fEnd').focus(); return; }
     const fd = new FormData($('paneDados'));
     fd.set('csrf', D.csrf);
     fd.set('itens', JSON.stringify(cart.map(i => ({id: i.pid, nome: i.nome, qtd: i.qtd, obs: i.obs}))));
@@ -147,6 +193,7 @@
       if (!j.ok) throw new Error(j.msg || 'Não foi possível enviar o pedido.');
       enviado = true;
       $('okNumero').textContent = '#' + j.numero;
+      $('okTotal').textContent = j.total > 0 ? 'Total: ' + brl(j.total) : '';
       $('okAcompanhar').href = 'acompanhar.php?n=' + j.numero;
       const z = $('okZap'); z.hidden = !j.whats; if (j.whats) z.href = j.whats;
       try { const lista = JSON.parse(localStorage.getItem('rainha_pedidos') || '[]').filter(x => x.n !== j.numero); lista.unshift({n: j.numero, t: tel}); localStorage.setItem('rainha_pedidos', JSON.stringify(lista.slice(0, 5))); } catch (e) {}

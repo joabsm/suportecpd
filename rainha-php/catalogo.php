@@ -4,6 +4,7 @@ require __DIR__ . '/includes/whats.php';
 require __DIR__ . '/includes/layout.php';
 
 require __DIR__ . '/includes/loja.php';
+require __DIR__ . '/includes/webpush.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (post('acao') === 'publicar') {
@@ -19,22 +20,85 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         config_set($pdo, 'loja_ativa', post('ativa') === '1' ? '1' : '0');
         config_set($pdo, 'loja_whatsapp', $zap);
         flash(post('ativa') === '1' ? 'Loja ligada: o link já funciona para os clientes.' : 'Loja desligada: os clientes não conseguem mais fazer pedidos.');
+    } elseif (post('acao') === 'entrega') {
+        $ret = post('retirada') === '1'; $del = post('delivery') === '1';
+        if (!$ret && !$del) { flash('Deixe pelo menos uma forma de entrega ligada (retirada ou delivery).', 'danger'); go('catalogo.php#entrega'); }
+        $num = fn(string $k) => number_format(max(0, min(9999, (float)str_replace(',', '.', post($k)))), 2, '.', '');
+        config_set($pdo, 'loja_retirada', $ret ? '1' : '0'); config_set($pdo, 'loja_delivery', $del ? '1' : '0');
+        config_set($pdo, 'loja_frete', $num('frete')); config_set($pdo, 'loja_frete_gratis', $num('frete_gratis'));
+        config_set($pdo, 'loja_retirada_info', mb_substr(trim(post('info_retirada')), 0, 300));
+        config_set($pdo, 'loja_delivery_info', mb_substr(trim(post('info_delivery')), 0, 300));
+        flash('Entrega da loja salva.'); go('catalogo.php#entrega');
+    } elseif (post('acao') === 'promo') {
+        $id = (int)post('id'); $pp = round(max(0, (float)str_replace(',', '.', post('preco_promo'))), 2);
+        $ate = post('promo_ate'); $d = DateTime::createFromFormat('Y-m-d', $ate); $ate = ($d && $d->format('Y-m-d') === $ate) ? $ate : null;
+        $q = $pdo->prepare('SELECT valor_venda FROM produtos WHERE id=?'); $q->execute([$id]); $normal = $q->fetchColumn();
+        if ($normal === false) flash('Produto não encontrado.', 'danger');
+        elseif ($pp <= 0) { $pdo->prepare('UPDATE produtos SET preco_promo=NULL, promo_ate=NULL WHERE id=?')->execute([$id]); flash('Promoção encerrada.'); }
+        elseif ($pp >= (float)$normal) flash('O preço promocional precisa ser menor que o preço normal (' . brl($normal) . ').', 'danger');
+        else { $pdo->prepare('UPDATE produtos SET preco_promo=?, promo_ate=? WHERE id=?')->execute([$pp, $ate, $id]); flash('Promoção salva: ' . brl($pp) . ($ate ? ' até ' . dt($ate) : ' sem data para acabar') . '.'); }
+        go('catalogo.php#promocoes');
+    } elseif (post('acao') === 'promo_todos') {
+        $pct = (float)str_replace(',', '.', post('percentual'));
+        $ate = post('promo_ate'); $d = DateTime::createFromFormat('Y-m-d', $ate); $ate = ($d && $d->format('Y-m-d') === $ate) ? $ate : null;
+        if ($pct < 1 || $pct > 90) flash('Informe um desconto entre 1% e 90%.', 'danger');
+        else {
+            $n = $pdo->prepare('UPDATE produtos SET preco_promo = ROUND(valor_venda * (1 - ? / 100), 2), promo_ate = ? WHERE no_catalogo = 1 AND valor_venda > 0');
+            $n->execute([$pct, $ate]);
+            flash("Promoção de " . rtrim(rtrim(number_format($pct, 2, ',', ''), '0'), ',') . "% aplicada em {$n->rowCount()} produto(s) publicado(s)" . ($ate ? ' até ' . dt($ate) : '') . '.');
+        }
+        go('catalogo.php#promocoes');
+    } elseif (post('acao') === 'promo_limpar') {
+        $pdo->exec('UPDATE produtos SET preco_promo = NULL, promo_ate = NULL');
+        flash('Todas as promoções foram encerradas.'); go('catalogo.php#promocoes');
+    } elseif (post('acao') === 'cupom_salvar') {
+        $cod = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', post('codigo')));
+        $tipo = post('tipo') === 'valor' ? 'valor' : 'percent';
+        $v = round(max(0, (float)str_replace(',', '.', post('valor'))), 2);
+        $min = round(max(0, (float)str_replace(',', '.', post('minimo'))), 2);
+        $ate = post('valido_ate'); $d = DateTime::createFromFormat('Y-m-d', $ate); $ate = ($d && $d->format('Y-m-d') === $ate) ? $ate : null;
+        $lim = (int)post('limite') > 0 ? (int)post('limite') : null;
+        if (strlen($cod) < 3) flash('O código do cupom precisa ter pelo menos 3 letras ou números (sem espaços).', 'danger');
+        elseif ($v <= 0 || ($tipo === 'percent' && $v > 90)) flash($tipo === 'percent' ? 'O desconto do cupom deve ficar entre 1% e 90%.' : 'Informe o valor do desconto do cupom.', 'danger');
+        else {
+            try { $pdo->prepare('INSERT INTO loja_cupons (codigo, tipo, valor, minimo, valido_ate, limite) VALUES (?,?,?,?,?,?)')->execute([$cod, $tipo, $v, $min, $ate, $lim]); flash("Cupom $cod criado."); }
+            catch (Throwable) { flash("Já existe um cupom com o código $cod.", 'danger'); }
+        }
+        go('catalogo.php#cupons');
+    } elseif (post('acao') === 'cupom_ativo') {
+        $pdo->prepare('UPDATE loja_cupons SET ativo=? WHERE id=?')->execute([post('ativo') === '1' ? 1 : 0, (int)post('id')]);
+        flash(post('ativo') === '1' ? 'Cupom ligado.' : 'Cupom desligado.'); go('catalogo.php#cupons');
+    } elseif (post('acao') === 'cupom_excluir') {
+        $pdo->prepare('DELETE FROM loja_cupons WHERE id=?')->execute([(int)post('id')]);
+        flash('Cupom excluído.'); go('catalogo.php#cupons');
     }
     go('catalogo.php');
 }
-$todos = $pdo->query('SELECT id, nome, descricao, valor_venda, foto, foto_credito, no_catalogo FROM produtos ORDER BY no_catalogo DESC, nome')->fetchAll();
+$todos = $pdo->query('SELECT id, nome, descricao, valor_venda, foto, foto_credito, no_catalogo, preco_promo, promo_ate FROM produtos ORDER BY no_catalogo DESC, nome')->fetchAll();
+$cE = loja_entrega_cfg($pdo);
+$cupons = [];
+try { $cupons = $pdo->query('SELECT * FROM loja_cupons ORDER BY ativo DESC, id DESC')->fetchAll(); } catch (Throwable) {}
+$hoje = date('Y-m-d');
+$pushSup = wp_suporte(); $pushInsc = 0; $pushUlt = '';
+try { $pushInsc = (int)$pdo->query('SELECT COUNT(*) FROM push_inscricoes')->fetchColumn(); $pushUlt = config_get($pdo, 'push_ultimo'); } catch (Throwable) {}
+$emPromo = array_filter($todos, fn($p) => preco_loja($p, $hoje)['de'] !== null);
 $lista = array_values(array_filter($todos, fn($p) => (int)$p['no_catalogo'] === 1));
 $loja = config_wa($pdo)['loja'];
 $lojaAtiva = loja_ativa($pdo);
 $zap = loja_whatsapp($pdo);
 $link = loja_url();
-$texto = "Catálogo $loja:\n" . implode("\n", array_map(fn($p) => '• ' . $p['nome'] . ' – ' . brl($p['valor_venda']), $lista));
+$texto = "Catálogo $loja:\n" . implode("\n", array_map(fn($p) => '• ' . $p['nome'] . ' – ' . brl(preco_loja($p)['preco']), $lista));
 $novos = 0;
 try { $novos = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE origem='Site' AND status='Novo'")->fetchColumn(); } catch (Throwable) {}
 
-page_start('Catálogo', 'catalogo');
+page_start('Minha loja', 'catalogo');
 ?>
-<h1 class="mb-3">Catálogo e loja online</h1>
+<h1 class="mb-2">Minha loja</h1>
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Seções da loja">
+  <a class="btn btn-sm btn-outline-primary" href="#hLoja">Loja</a><a class="btn btn-sm btn-outline-primary" href="#entrega">Entrega e frete</a>
+  <a class="btn btn-sm btn-outline-primary" href="#promocoes">Promoções</a><a class="btn btn-sm btn-outline-primary" href="#cupons">Cupons</a>
+  <a class="btn btn-sm btn-outline-primary" href="#hPub">Produtos</a><a class="btn btn-sm btn-outline-primary" href="#hImg">Imagem do catálogo</a>
+</nav>
 
 <section class="cardx mb-3" aria-labelledby="hLoja">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
@@ -60,7 +124,78 @@ page_start('Catálogo', 'catalogo');
     <a class="btn btn-outline-primary" href="loja.php" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Abrir</a>
     <a class="btn btn-outline-success" href="<?= e(wa_link(null, "Conheça a $loja e faça seu pedido personalizado: $link")) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Divulgar</a>
   </div>
+  <div class="small mt-3" id="pushInfo"><i class="bi bi-bell" aria-hidden="true"></i> <b>Avisos no celular do cliente (push):</b>
+    <?php if ($pushSup): ?><span class="text-success">disponíveis neste servidor</span> · <?= $pushInsc ?> aparelho(s) inscrito(s) em pedidos<?= $pushUlt !== '' ? ' · último envio: ' . e($pushUlt) : '' ?>.
+      <span class="text-secondary">O cliente ativa em “Acompanhar pedido” e recebe o aviso quando você muda o status ou envia a arte.</span>
+    <?php else: ?><span class="text-danger">indisponíveis</span> <span class="text-secondary">(o PHP deste servidor precisa das extensões openssl e curl).</span><?php endif; ?></div>
   <div class="form-text" id="copiado" role="status"><?= $lojaAtiva ? '' : 'Enquanto estiver desligada, quem abrir o link verá um aviso de loja fechada.' ?></div>
+</section>
+
+<section class="cardx mb-3" id="entrega" aria-labelledby="hEnt">
+  <h2 class="fs-5 fw-bold mb-1" id="hEnt"><i class="bi bi-truck" aria-hidden="true"></i> Entrega e frete</h2>
+  <p class="text-secondary small mb-3">O cliente escolhe, ao finalizar, entre <b>retirar na loja</b> e <b>delivery</b>. O frete é somado ao total e vira uma linha no pedido (“Frete (delivery)”). O endereço só é pedido no delivery.</p>
+  <form method="post" class="row g-3">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="entrega">
+    <div class="col-12 col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="eRet" name="retirada" value="1"<?= $cE['retirada'] ? ' checked' : '' ?>><label class="form-check-label" for="eRet">Retirada na loja</label></div>
+      <label class="form-label small mt-2 mb-1" for="eRetInfo">Onde e quando retirar (aparece para o cliente)</label><textarea class="form-control" id="eRetInfo" name="info_retirada" rows="2" maxlength="300" placeholder="Ex.: Rua das Flores, 100, Centro. Seg a sáb, 9h às 18h."><?= e($cE['info_retirada']) ?></textarea></div>
+    <div class="col-12 col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="eDel" name="delivery" value="1"<?= $cE['delivery'] ? ' checked' : '' ?>><label class="form-check-label" for="eDel">Delivery (entrega no endereço do cliente)</label></div>
+      <div class="row g-2 mt-1">
+        <div class="col-6"><label class="form-label small mb-1" for="eFrete">Frete (R$)</label><input class="form-control" id="eFrete" name="frete" type="number" min="0" step="0.01" inputmode="decimal" value="<?= e(number_format($cE['frete'], 2, '.', '')) ?>"></div>
+        <div class="col-6"><label class="form-label small mb-1" for="eGratis">Frete grátis a partir de (R$)</label><input class="form-control" id="eGratis" name="frete_gratis" type="number" min="0" step="0.01" inputmode="decimal" value="<?= e(number_format($cE['gratis'], 2, '.', '')) ?>" aria-describedby="eGratisAj"></div>
+      </div><div class="form-text" id="eGratisAj">Deixe 0,00 para não ter frete grátis. O valor conta depois do desconto do cupom.</div>
+      <label class="form-label small mt-2 mb-1" for="eDelInfo">Aviso sobre o delivery (bairros atendidos, prazo…)</label><textarea class="form-control" id="eDelInfo" name="info_delivery" rows="2" maxlength="300" placeholder="Ex.: Entregamos em São Luís e Raposa. Prazo combinado pelo WhatsApp."><?= e($cE['info_delivery']) ?></textarea></div>
+    <div class="col-12"><button class="btn btn-primary">Salvar entrega</button></div>
+  </form>
+</section>
+
+<section class="cardx mb-3" id="promocoes" aria-labelledby="hPromo">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
+    <h2 class="fs-5 fw-bold mb-0" id="hPromo"><i class="bi bi-tags" aria-hidden="true"></i> Promoções <span class="text-secondary fw-normal fs-6">(<?= count($emPromo) ?> em promoção agora)</span></h2>
+    <?php if ($emPromo): ?><form method="post" onsubmit="return confirm('Encerrar TODAS as promoções?')"><?= csrf_field() ?><input type="hidden" name="acao" value="promo_limpar"><button class="btn btn-sm btn-outline-danger">Encerrar todas</button></form><?php endif; ?>
+  </div>
+  <p class="text-secondary small">A promoção muda só o preço na <b>loja online</b> (aparece “de R$ X por R$ Y” e a etiqueta de desconto). Ela acaba sozinha na data final. Para promoção em um produto, use o botão <b>Promoção</b> no produto, mais abaixo.</p>
+  <form method="post" class="row g-2 align-items-end">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="promo_todos">
+    <div class="col-6 col-md-3"><label class="form-label small mb-1" for="ptPct">Promoção em todos os publicados (%)</label><input class="form-control" id="ptPct" name="percentual" type="number" min="1" max="90" step="0.5" inputmode="decimal" required placeholder="Ex.: 15"></div>
+    <div class="col-6 col-md-3"><label class="form-label small mb-1" for="ptAte">Até o dia (opcional)</label><input class="form-control" id="ptAte" name="promo_ate" type="date" min="<?= e($hoje) ?>"></div>
+    <div class="col-12 col-md-3"><button class="btn btn-outline-primary w-100" onclick="return confirm('Aplicar esta promoção em todos os produtos publicados? Isso troca as promoções que já existem.')">Aplicar em todos</button></div>
+  </form>
+</section>
+
+<section class="cardx mb-3" id="cupons" aria-labelledby="hCup">
+  <h2 class="fs-5 fw-bold mb-1" id="hCup"><i class="bi bi-ticket-perforated" aria-hidden="true"></i> Cupons de desconto</h2>
+  <p class="text-secondary small">O cliente digita o código ao finalizar o pedido. O desconto vale sobre os produtos (não sobre o frete) e é somado ao pedido. Ex.: <b>BEMVINDA</b> com 10%.</p>
+  <form method="post" class="row g-2 align-items-end mb-3">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="cupom_salvar">
+    <div class="col-6 col-md-3"><label class="form-label small mb-1" for="cCod">Código</label><input class="form-control text-uppercase" id="cCod" name="codigo" maxlength="30" required autocomplete="off" placeholder="BEMVINDA"></div>
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="cTipo">Tipo</label><select class="form-select" id="cTipo" name="tipo"><option value="percent">Porcentagem (%)</option><option value="valor">Valor fixo (R$)</option></select></div>
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="cVal">Desconto</label><input class="form-control" id="cVal" name="valor" type="number" min="0.01" step="0.01" inputmode="decimal" required></div>
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="cMin">Pedido mínimo (R$)</label><input class="form-control" id="cMin" name="minimo" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00"></div>
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="cAte">Vale até</label><input class="form-control" id="cAte" name="valido_ate" type="date" min="<?= e($hoje) ?>"></div>
+    <div class="col-6 col-md-1"><label class="form-label small mb-1" for="cLim">Usos</label><input class="form-control" id="cLim" name="limite" type="number" min="1" step="1" inputmode="numeric" placeholder="∞" aria-describedby="cLimAj"></div>
+    <div class="col-12"><button class="btn btn-primary">Criar cupom</button> <span class="form-text" id="cLimAj">“Usos” em branco = sem limite.</span></div>
+  </form>
+  <?php if ($cupons): ?>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+    <thead><tr><th>Cupom</th><th>Regras</th><th>Situação</th><th class="text-end"><span class="visually-hidden">Ações</span></th></tr></thead>
+    <tbody>
+    <?php foreach ($cupons as $c): $venc = $c['valido_ate'] && $c['valido_ate'] < $hoje; $esg = $c['limite'] !== null && (int)$c['usos'] >= (int)$c['limite']; ?>
+      <tr>
+        <td><b><?= e($c['codigo']) ?></b><div class="fw-bold" style="color:var(--gold)"><?= $c['tipo'] === 'percent' ? rtrim(rtrim(number_format((float)$c['valor'], 2, ',', ''), '0'), ',') . '% de desconto' : brl($c['valor']) . ' de desconto' ?></div></td>
+        <td class="small text-secondary">
+          <?= $c['minimo'] > 0 ? 'Pedido mínimo ' . brl($c['minimo']) : 'Sem pedido mínimo' ?><br>
+          <?= $c['valido_ate'] ? 'Vale até ' . dt($c['valido_ate']) : 'Sem prazo' ?><br>
+          Usado <?= (int)$c['usos'] ?><?= $c['limite'] !== null ? ' de ' . (int)$c['limite'] : '' ?> vez(es)
+        </td>
+        <td><?php if ($venc): ?><span class="badge text-bg-secondary">Vencido</span><?php elseif ($esg): ?><span class="badge text-bg-secondary">Esgotado</span><?php elseif ($c['ativo']): ?><span class="badge text-bg-success">Valendo</span><?php else: ?><span class="badge text-bg-light border text-secondary">Desligado</span><?php endif; ?></td>
+        <td class="text-end">
+          <form method="post" class="d-inline"><?= csrf_field() ?><input type="hidden" name="acao" value="cupom_ativo"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><input type="hidden" name="ativo" value="<?= $c['ativo'] ? 0 : 1 ?>"><button class="btn btn-sm btn-outline-secondary"><?= $c['ativo'] ? 'Desligar' : 'Ligar' ?><span class="visually-hidden"> o cupom <?= e($c['codigo']) ?></span></button></form>
+          <form method="post" class="d-inline" onsubmit="return confirm('Excluir o cupom <?= e($c['codigo']) ?>?')"><?= csrf_field() ?><input type="hidden" name="acao" value="cupom_excluir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-sm btn-icon" aria-label="Excluir o cupom <?= e($c['codigo']) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button></form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody></table></div>
+  <?php else: ?><p class="text-secondary small mb-0">Nenhum cupom criado ainda.</p><?php endif; ?>
 </section>
 
 <section class="mb-4" aria-labelledby="hPub">
@@ -81,18 +216,37 @@ page_start('Catálogo', 'catalogo');
         </div>
         <div class="min-w-0 flex-grow-1">
           <div class="fw-bold text-truncate"><?= e($p['nome']) ?></div>
-          <div class="small" style="color:var(--gold)"><?= brl($p['valor_venda']) ?><?php if (!$p['foto']): ?> <span class="badge text-bg-light border text-secondary">sem foto</span><?php endif; ?></div>
+          <?php $pl = preco_loja($p, $hoje); ?>
+          <div class="small" style="color:var(--gold)"><?php if ($pl['de']): ?><s class="text-secondary"><?= brl($pl['de']) ?></s> <b><?= brl($pl['preco']) ?></b> <span class="badge text-bg-danger">Promoção<?= $pl['ate'] ? ' até ' . dt($pl['ate']) : '' ?></span><?php else: ?><?= brl($p['valor_venda']) ?><?php endif; ?><?php if (!$p['foto']): ?> <span class="badge text-bg-light border text-secondary">sem foto</span><?php endif; ?></div>
           <form method="post" class="form-check form-switch mt-1 mb-0"><?= csrf_field() ?><input type="hidden" name="acao" value="publicar"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="publicado" value="<?= $pub ? 0 : 1 ?>">
             <input class="form-check-input" type="checkbox" role="switch" id="pub<?= (int)$p['id'] ?>"<?= $pub ? ' checked' : '' ?> onchange="this.form.submit()">
             <label class="form-check-label small" for="pub<?= (int)$p['id'] ?>"><?= $pub ? 'Publicado' : 'Oculto' ?><span class="visually-hidden"> — <?= e($p['nome']) ?></span></label></form>
+          <button type="button" class="btn btn-sm btn-outline-primary mt-1" data-bs-toggle="modal" data-bs-target="#mPromo" data-json="<?= js(['id' => (int)$p['id'], 'preco_promo' => $pl['de'] ? $pl['preco'] : '', 'promo_ate' => $pl['de'] ? ($pl['ate'] ?? '') : '', 'nome' => $p['nome'], 'normal' => brl($p['valor_venda'])]) ?>"><i class="bi bi-tag" aria-hidden="true"></i> Promoção<span class="visually-hidden"> de <?= e($p['nome']) ?></span></button>
         </div>
       </div></div>
     <?php endforeach; ?>
   </div>
 </section>
 
+<div class="modal fade" id="mPromo" tabindex="-1" aria-labelledby="mPromoT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content">
+  <?= csrf_field() ?><input type="hidden" name="acao" value="promo"><input type="hidden" name="id">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mPromoT">Promoção do produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body">
+    <p class="mb-2"><b id="promoNome"></b><br><span class="text-secondary small">Preço normal: <span id="promoNormal"></span></span></p>
+    <div class="mb-3"><label class="form-label" for="promoPreco">Preço promocional (R$)</label><input class="form-control" id="promoPreco" name="preco_promo" type="number" min="0" step="0.01" inputmode="decimal" aria-describedby="promoAj"><div class="form-text" id="promoAj">Precisa ser menor que o preço normal. Deixe vazio para encerrar a promoção.</div></div>
+    <div><label class="form-label" for="promoAte">Promoção vale até (opcional)</label><input class="form-control" id="promoAte" name="promo_ate" type="date"></div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary">Salvar promoção</button></div>
+</form></div></div>
+<script>
+document.getElementById('mPromo').addEventListener('show.bs.modal', ev => {
+  const j = ev.relatedTarget && ev.relatedTarget.dataset.json; if (!j) return; const d = JSON.parse(j);
+  document.getElementById('promoNome').textContent = d.nome; document.getElementById('promoNormal').textContent = d.normal;
+});
+</script>
+
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-  <h2 class="fs-5 fw-bold mb-0">Imagem do catálogo <span class="text-secondary fw-normal fs-6">(para WhatsApp ou impressão)</span></h2>
+  <h2 class="fs-5 fw-bold mb-0" id="hImg">Imagem do catálogo <span class="text-secondary fw-normal fs-6">(para WhatsApp ou impressão)</span></h2>
   <div class="d-flex flex-wrap gap-2">
     <button class="btn btn-primary" id="btnBaixar"><i class="bi bi-image" aria-hidden="true"></i> Baixar imagem</button>
     <button class="btn btn-outline-primary" onclick="print()"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir / PDF</button>
