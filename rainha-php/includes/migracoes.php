@@ -117,6 +117,13 @@ function lista_migracoes(): array {
         '2026-12-09_login_lembrar' => ['Criada a tabela do "manter conectado"', function (PDO $pdo) {
             if (!mg_tem_tabela($pdo, 'login_lembrar')) $pdo->exec('CREATE TABLE login_lembrar (seletor CHAR(16) PRIMARY KEY, usuario_id INT NOT NULL, token_hash CHAR(64) NOT NULL, expira DATETIME NOT NULL, INDEX (usuario_id), FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE) ENGINE=InnoDB');
         }],
+        '2026-12-12_loja_online' => ['Loja online: pedidos do site, artes do cliente e limite de envios', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'pedidos', 'origem')) $pdo->exec("ALTER TABLE pedidos ADD COLUMN origem VARCHAR(10) NOT NULL DEFAULT 'Painel'");
+            if (!mg_tem_coluna($pdo, 'pedidos', 'telefone_contato')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN telefone_contato VARCHAR(30) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'endereco_entrega')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN endereco_entrega TEXT NULL');
+            if (!mg_tem_tabela($pdo, 'pedido_artes')) $pdo->exec('CREATE TABLE pedido_artes (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, arquivo VARCHAR(80) NOT NULL, rotulo VARCHAR(160) NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
+            if (!mg_tem_tabela($pdo, 'loja_limite')) $pdo->exec('CREATE TABLE loja_limite (id INT AUTO_INCREMENT PRIMARY KEY, ip VARCHAR(45) NOT NULL, tipo VARCHAR(12) NOT NULL, criado_em DATETIME NOT NULL, INDEX (ip, tipo)) ENGINE=InnoDB');
+        }],
     ];
 }
 

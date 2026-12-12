@@ -5,7 +5,11 @@
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/arte.php';
 session_write_close();
-if (isset($_GET['mockup'])) {
+if (isset($_GET['pa'])) {
+    $n = (int)$_GET['pa'];
+    $s = $pdo->prepare('SELECT arquivo FROM pedido_artes WHERE id=?');
+    $rotulo = "arte-cliente-$n";
+} elseif (isset($_GET['mockup'])) {
     $n = (int)$_GET['mockup'];
     $col = isset($_GET['arte']) ? 'arte_arquivo' : 'arquivo';
     $s = $pdo->prepare("SELECT $col FROM mockups WHERE id=?");

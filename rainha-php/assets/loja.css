@@ -1,0 +1,59 @@
+/* Área do cliente (loja online) — usa as cores de style.css */
+body.loja{min-height:100vh;display:flex;flex-direction:column}
+.lj-top{position:sticky;top:0;z-index:40;background:#fff;border-bottom:1px solid var(--bd);padding-top:env(safe-area-inset-top,0px)}
+.lj-top-in{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:64px}
+.lj-nav{display:flex;align-items:center;gap:8px}
+.lj-nav .btn{min-height:40px;display:inline-flex;align-items:center;gap:6px}
+.lj-main{flex:1;padding-top:20px;padding-bottom:40px;max-width:1100px}
+.lj-hero{text-align:center;padding:12px 0 22px}
+.lj-script{font:400 34px/1.1 "Great Vibes",cursive;color:var(--pri)}
+.lj-passos{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;justify-content:center;color:var(--mut);font-weight:600;font-size:.95rem}
+.lj-passos li{display:flex;align-items:center;gap:8px}
+.lj-passos span{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--pri);color:#fff;font-size:.8rem;font-weight:700}
+.lj-card{display:flex;flex-direction:column;background:#fff;border:1px solid var(--bd);border-radius:16px;overflow:hidden;box-shadow:0 2px 10px #c2336a14}
+.lj-foto{display:block;width:100%;aspect-ratio:1/1;padding:0;border:0;background:var(--bg2);cursor:pointer}
+.lj-foto img{width:100%;height:100%;object-fit:cover;display:block}
+.lj-sem-foto{display:grid;place-items:center;width:100%;height:100%;font-size:3rem;color:var(--pri);opacity:.55}
+.lj-corpo{display:flex;flex-direction:column;flex:1;padding:12px;gap:4px}
+.lj-nome{font-size:1rem;font-weight:700;margin:0;line-height:1.25}
+.lj-desc{font-size:.82rem;color:var(--mut);margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.lj-preco{font-weight:700;color:var(--gold);margin:2px 0 8px}
+.lj-livre{border-style:dashed}
+.lj-card .btn{min-height:42px}
+.lj-rodape{margin-top:32px;text-align:center;color:var(--mut);font-size:.9rem}
+.lj-mini{width:72px;height:72px;flex:0 0 72px;border-radius:12px;overflow:hidden;background:var(--bg2);display:grid;place-items:center;color:var(--pri)}
+.lj-mini img{width:100%;height:100%;object-fit:cover}
+.lj-mini i{font-size:1.8rem;opacity:.6}
+.lj-previa{display:flex;align-items:center;gap:12px;margin-top:10px}
+.lj-previa img{width:84px;height:84px;object-fit:cover;border-radius:10px;border:1px solid var(--bd)}
+.lj-lista li{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--bd)}
+.lj-lista li:last-child{border-bottom:0}
+.lj-lista .lj-mini{width:56px;height:56px;flex-basis:56px}
+.lj-item-nome{font-weight:700;line-height:1.25}
+.lj-item-obs{font-size:.82rem;color:var(--mut);white-space:pre-wrap;word-break:break-word}
+.lj-qtd{display:inline-flex;align-items:center;gap:6px;margin-top:6px}
+.lj-qtd .btn{width:36px;height:36px;padding:0;display:grid;place-items:center}
+.lj-qtd output{min-width:28px;text-align:center;font-weight:700}
+.lj-numero{font-size:2.6rem;font-weight:800;color:var(--pri);letter-spacing:.02em;line-height:1.1}
+.lj-armadilha{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+/* Acompanhamento */
+.lj-trilha{list-style:none;padding:0;margin:0;position:relative}
+.lj-trilha li{position:relative;display:flex;gap:12px;align-items:flex-start;padding:0 0 18px 0;color:var(--mut)}
+.lj-trilha li:last-child{padding-bottom:0}
+.lj-trilha li::before{content:"";position:absolute;left:13px;top:28px;bottom:0;width:2px;background:var(--bd)}
+.lj-trilha li:last-child::before{display:none}
+.lj-trilha li.ok::before{background:var(--pri)}
+.lj-trilha .pt-n{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#fff;border:2px solid var(--bd);font-size:.8rem;font-weight:700}
+.lj-trilha li.ok .pt-n{background:var(--pri);border-color:var(--pri);color:#fff}
+.lj-trilha li.atual .pt-n{box-shadow:0 0 0 4px #c2336a33}
+.lj-trilha li.atual,.lj-trilha li.ok{color:var(--fg)}
+.lj-trilha li.atual b{color:var(--pri)}
+@media (max-width:575.98px){
+  .lj-top .brand{gap:6px}.lj-top .brand i{font-size:22px}.lj-top .brand b{font-size:26px}.lj-top .brand small{font-size:8.5px;letter-spacing:.1em;white-space:nowrap}
+  .lj-top-in{gap:6px}.lj-nav{gap:6px}.lj-nav .btn{white-space:nowrap;padding-left:10px;padding-right:10px}
+  .lj-main{padding-top:12px}
+  .lj-nav .btn span{display:none}.lj-nav #btnCarrinho span:not(.badge){display:inline}
+  .lj-script{font-size:30px}
+  .lj-corpo{padding:10px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

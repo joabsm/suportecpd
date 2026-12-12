@@ -4,12 +4,12 @@ const ARTE_DIR = __DIR__ . '/../uploads';
 const ARTE_STATUS = ['Sem arte', 'Enviada', 'Aprovada'];
 
 function arte_apagar(?string $f): void {
-    if ($f && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f)) { @unlink(ARTE_DIR . '/' . $f); @unlink(ARTE_DIR . '/mini/' . substr($f, 0, 32) . '.jpg'); }
+    if ($f && preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f)) { @unlink(ARTE_DIR . '/' . $f); @unlink(ARTE_DIR . '/mini/' . substr($f, 0, 32) . '.jpg'); @unlink(ARTE_DIR . '/mini640/' . substr($f, 0, 32) . '.jpg'); }
 }
 /** Miniatura (até 240 px) de uma imagem guardada, para as listas de fotos. Devolve o caminho do JPG ou null se não der (aí vale o original). */
-function arte_mini(string $f): ?string {
+function arte_mini(string $f, int $lado = 240): ?string {
     if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f) || !function_exists('imagecreatetruecolor')) return null;
-    $orig = ARTE_DIR . '/' . $f; $dir = ARTE_DIR . '/mini'; $dest = $dir . '/' . substr($f, 0, 32) . '.jpg';
+    $orig = ARTE_DIR . '/' . $f; $dir = ARTE_DIR . '/' . ($lado === 240 ? 'mini' : 'mini' . $lado); $dest = $dir . '/' . substr($f, 0, 32) . '.jpg';
     if (is_file($dest)) return $dest;
     $info = @getimagesize($orig);
     if (!$info || $info[0] * $info[1] > 36000000) return null;
@@ -17,7 +17,7 @@ function arte_mini(string $f): ?string {
     if (!function_exists($abre)) return null;
     $im = @$abre($orig);
     if (!$im) return null;
-    $k = min(1, 240 / max($info[0], $info[1]));
+    $k = min(1, $lado / max($info[0], $info[1]));
     $w = max(1, (int)round($info[0] * $k)); $h = max(1, (int)round($info[1] * $k));
     $mini = imagecreatetruecolor($w, $h);
     imagefill($mini, 0, 0, imagecolorallocate($mini, 255, 255, 255));   // fundo branco onde a imagem é transparente

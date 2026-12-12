@@ -6,6 +6,14 @@ function nav_itens(): array {
         'Sistema' => ['configuracoes' => ['gear', 'Configurações']],
     ];
 }
+/** Quantos pedidos feitos pelo site ainda estão como "Novo" (aviso no menu). Guarda o resultado na requisição. */
+function pedidos_site_novos(): int {
+    static $n = null;
+    if ($n !== null) return $n;
+    global $pdo;
+    try { $n = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE origem='Site' AND status='Novo'")->fetchColumn(); } catch (Throwable) { $n = 0; }
+    return $n;
+}
 /** Miniatura de perfil do cliente: a foto, ou as iniciais num círculo colorido. */
 function cli_avatar(array $c, int $px = 40): string {
     $nome = trim((string)($c['nome'] ?? $c['cliente_nome'] ?? ''));
@@ -26,7 +34,9 @@ function nav_html(string $ativo): void {
     foreach (nav_itens() as $secao => $itens) {
         echo '<div class="nv-sec">' . e($secao) . '</div>';
         foreach ($itens as $f => [$ico, $txt]) {
-            echo '<a class="nv" href="' . $f . '.php"' . ($f === $ativo ? ' aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span></a>';
+            $n = $f === 'pedidos' ? pedidos_site_novos() : 0;
+            echo '<a class="nv" href="' . $f . '.php"' . ($f === $ativo ? ' aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span>'
+                . ($n ? '<span class="badge rounded-pill text-bg-warning ms-auto" title="Pedidos novos feitos pelo site">' . $n . '<span class="visually-hidden"> pedido(s) novo(s) do site</span></span>' : '') . '</a>';
         }
     }
     echo '<button type="button" class="nv border-0 bg-transparent w-100" data-instalar hidden><i class="bi bi-phone" aria-hidden="true"></i><span>Instalar aplicativo</span></button>';
@@ -78,7 +88,7 @@ function page_end(): void {
 </div>
 <nav class="bottombar d-lg-none" aria-label="Atalhos">
   <?php foreach ($atalhos as $f => [$ico, $txt]): ?>
-    <a class="bb" href="<?= $f ?>.php"<?= $f === $a ? ' aria-current="page"' : '' ?>><i class="bi bi-<?= $ico ?>" aria-hidden="true"></i><span><?= $txt ?></span></a>
+    <a class="bb position-relative" href="<?= $f ?>.php"<?= $f === $a ? ' aria-current="page"' : '' ?>><i class="bi bi-<?= $ico ?>" aria-hidden="true"></i><span><?= $txt ?></span><?php if ($f === 'pedidos' && ($nn = pedidos_site_novos())): ?><span class="badge rounded-pill text-bg-warning position-absolute" style="top:2px;right:18%;font-size:.65rem"><?= $nn ?><span class="visually-hidden"> pedido(s) novo(s) do site</span></span><?php endif; ?></a>
   <?php endforeach; ?>
   <button class="bb" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-label="Abrir menu completo"><i class="bi bi-grid" aria-hidden="true"></i><span>Menu</span></button>
 </nav>

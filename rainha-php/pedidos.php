@@ -208,12 +208,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($a === 'excluir') {
         $q = $pdo->prepare('SELECT arte_arquivo FROM pedidos WHERE id=?'); $q->execute([$id]);
         arte_apagar($q->fetchColumn() ?: null);
+        try { $qa = $pdo->prepare('SELECT arquivo FROM pedido_artes WHERE pedido_id=?'); $qa->execute([$id]); foreach ($qa->fetchAll(PDO::FETCH_COLUMN) as $fa) arte_apagar($fa); } catch (Throwable) {}
         $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
         flash('Pedido excluído.');
     }
     go('pedidos.php');
 }
-$pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, c.telefone,
+$pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, COALESCE(c.telefone, p.telefone_contato) AS telefone,
     COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
     FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
 $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
@@ -227,6 +228,8 @@ foreach ($pdo->query('SELECT pedido_id, produto_id, descricao, quantidade, valor
 foreach ($pedidos as $o)   // pedidos antigos: um único produto guardado direto no pedido
     if (empty($itensPorPedido[$o['id']]) && $o['produto_id'] && $o['produto'])
         $itensPorPedido[$o['id']] = [['produto_id' => (int)$o['produto_id'], 'descricao' => $o['produto'], 'quantidade' => (int)$o['quantidade'], 'valor_unit' => $o['quantidade'] > 0 ? round($o['valor'] / $o['quantidade'], 2) : 0]];
+$artesCli = [];   // artes enviadas pelo cliente na loja online
+try { foreach ($pdo->query('SELECT id, pedido_id, rotulo, arquivo FROM pedido_artes ORDER BY id') as $a) $artesCli[$a['pedido_id']][] = $a; } catch (Throwable) {}
 $modelos = msg_modelos($pdo);
 $cfgw = config_wa($pdo);
 $pags = [];
@@ -249,10 +252,19 @@ page_start('Pedidos', 'pedidos');
   <?php foreach ($col as $o):
       $saldo = round($o['valor'] - $o['pago'], 2); ?>
     <article class="cardx">
-      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small>
+      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small><?php if (($o['origem'] ?? '') === 'Site'): ?> <span class="badge text-bg-warning" title="Pedido feito pelo cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?>
       <?php $its = $itensPorPedido[$o['id']] ?? []; if ($its): ?><div class="d-flex flex-wrap gap-1 mb-1">
         <?php foreach ($its as $i): ?><span class="badge text-bg-light text-wrap text-start"<?= $i['produto_id'] ? ' title="Sai do estoque quando o pedido for entregue"' : '' ?>><?= $i['produto_id'] ? '<i class="bi bi-box-seam" aria-hidden="true"></i> ' : '' ?><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><?php endforeach; ?></div><?php endif; ?>
       <p class="mb-1" style="white-space:pre-wrap"><?= e($o['descricao']) ?></p>
+      <?php if (!empty($artesCli[$o['id']])): ?>
+        <div class="my-2"><div class="small fw-bold mb-1"><i class="bi bi-images" aria-hidden="true"></i> Artes enviadas pelo cliente</div>
+          <div class="d-flex flex-wrap gap-2">
+          <?php foreach ($artesCli[$o['id']] as $a): $srcA = 'arte.php?pa=' . (int)$a['id']; ?>
+            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($srcA) ?>" data-titulo="<?= e($a['rotulo'] ?: 'Arte do cliente') ?>" aria-label="Ver arte: <?= e($a['rotulo'] ?: 'Arte do cliente') ?>"><img src="<?= e($srcA) ?>&amp;mini=1" alt="" width="64" height="64" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--bd)" loading="lazy"></button>
+          <?php endforeach; ?>
+          </div></div>
+      <?php endif; ?>
+      <?php if (($o['origem'] ?? '') === 'Site' && $o['status'] === 'Novo'): ?><div class="small text-secondary mb-1"><i class="bi bi-info-circle" aria-hidden="true"></i> Confirme os detalhes e o valor com o cliente e depois mude o status.</div><?php endif; ?>
       <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
         <div class="d-flex align-items-center flex-wrap gap-2 my-2">
           <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="Arte de <?= e($o['cliente_nome']) ?>" aria-label="Ver arte de <?= e($o['cliente_nome']) ?>"><img class="arte-thumb" src="<?= e($src) ?>" alt="Miniatura da arte" loading="lazy"></button>
@@ -449,7 +461,9 @@ document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
   document.getElementById('mArteT').textContent = ev.relatedTarget.dataset.titulo;
   document.getElementById('arteBaixar').href = ev.relatedTarget.dataset.src + '&baixar=1';
-  document.getElementById('arteEstudio').href = 'mockup.php?pedido=' + ((ev.relatedTarget.dataset.src.match(/[?&]id=(\d+)/) || [])[1] || '');
+  const idArte = (ev.relatedTarget.dataset.src.match(/[?&]id=(\d+)/) || [])[1] || '';
+  document.getElementById('arteEstudio').href = 'mockup.php?pedido=' + idArte;
+  document.getElementById('arteEstudio').hidden = !idArte;   // artes enviadas pelo cliente na loja não têm estúdio 3D direto
 });
 document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   const d = JSON.parse(ev.relatedTarget.dataset.json), box = document.getElementById('pagsLista');

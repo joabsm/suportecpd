@@ -1,5 +1,6 @@
-CREATE DATABASE IF NOT EXISTS rainha_personalizados CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE rainha_personalizados;
+-- Estrutura do banco. Importe DENTRO de um banco já criado (no phpMyAdmin: escolha o banco e use Importar).
+-- Local:  mysql -u root -p -e "CREATE DATABASE rainha_personalizados CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+--         mysql -u root -p rainha_personalizados < schema.sql
 
 CREATE TABLE usuarios (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -104,10 +105,30 @@ CREATE TABLE pedidos (
   venda_id INT NULL,              -- venda gerada ao marcar como Entregue
   arte_arquivo VARCHAR(80) NULL,   -- imagem da arte (pasta uploads)
   arte_status ENUM('Sem arte','Enviada','Aprovada') NOT NULL DEFAULT 'Sem arte',
+  origem VARCHAR(10) NOT NULL DEFAULT 'Painel',   -- 'Site' = pedido feito pelo cliente na loja online
+  telefone_contato VARCHAR(30) NULL,               -- telefone informado no pedido do site (usado no acompanhamento)
+  endereco_entrega TEXT NULL,
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
   FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE pedido_artes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  arquivo VARCHAR(80) NOT NULL,       -- imagem enviada pelo cliente na loja (pasta uploads)
+  rotulo VARCHAR(160) NULL,            -- a que produto do pedido a arte se refere
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE loja_limite (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  ip VARCHAR(45) NOT NULL,
+  tipo VARCHAR(12) NOT NULL,
+  criado_em DATETIME NOT NULL,
+  INDEX (ip, tipo)
 ) ENGINE=InnoDB;
 
 CREATE TABLE pedido_itens (

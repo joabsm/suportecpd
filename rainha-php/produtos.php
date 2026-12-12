@@ -104,7 +104,7 @@ page_start('Produtos', 'produtos');
     </div></div>
   <div class="mb-3"><label class="form-label" for="pForn">Fornecedor <span class="text-secondary fw-normal">(opcional)</span></label>
     <select class="form-select" id="pForn" name="fornecedor_id"><option value="">Sem fornecedor</option><?php foreach ($fornecedores as $fo): ?><option value="<?= $fo['id'] ?>"><?= e($fo['nome']) ?></option><?php endforeach; ?></select></div>
-  <div><label class="form-label" for="pCat">No catálogo</label><select class="form-select" id="pCat" name="no_catalogo"><option value="1">Mostrar</option><option value="0">Ocultar</option></select></div>
+  <div><label class="form-label" for="pCat">Na loja online (catálogo)</label><select class="form-select" id="pCat" name="no_catalogo"><option value="1">Publicado</option><option value="0">Oculto</option></select></div>
 <?php modal_foot(); delete_modal('Excluir produto?'); ?>
 <script>
 document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
