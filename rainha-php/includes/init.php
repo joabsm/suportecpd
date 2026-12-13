@@ -16,6 +16,16 @@ try {
     http_response_code(500);
     exit('Não foi possível conectar ao banco de dados. Verifique o config.php.');
 }
+// Banco em dia com a versão dos arquivos: se alguém trocou os arquivos à mão (FTP) e não rodou o atualizador, atualiza sozinho (1× por versão)
+if (PHP_SAPI !== 'cli' && !defined('SEM_MIGRAR')) {
+    try {
+        $vArq = is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '';
+        if ($vArq !== '' && (string)$pdo->query("SELECT valor FROM configuracoes WHERE chave = 'schema_versao'")->fetchColumn() !== $vArq) {
+            require_once __DIR__ . '/migracoes.php';
+            schema_garantir($pdo, $vArq);
+        }
+    } catch (Throwable) { /* banco ainda sem a tabela de configurações: o atualizador/instalador cuida */ }
+}
 const FORMAS = ['Pix', 'Dinheiro', 'Cartão', 'Transferência'];
 function e($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 function brl($v): string { return 'R$ ' . number_format((float)$v, 2, ',', '.'); }

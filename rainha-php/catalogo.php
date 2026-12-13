@@ -6,21 +6,22 @@ require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
 require __DIR__ . '/includes/mercadopago.php';
+require __DIR__ . '/includes/contas.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (post('acao') === 'publicar') {
         $pdo->prepare('UPDATE produtos SET no_catalogo=? WHERE id=?')->execute([post('publicado') === '1' ? 1 : 0, (int)post('id')]);
-        flash(post('publicado') === '1' ? 'Produto publicado na loja.' : 'Produto retirado da loja.');
+        flash(post('publicado') === '1' ? 'Produto publicado na loja.' : 'Produto retirado da loja.'); go('catalogo.php#aba-produtos');
     } elseif (post('acao') === 'todos') {
         $pdo->exec('UPDATE produtos SET no_catalogo=' . (post('publicado') === '1' ? 1 : 0));
-        flash(post('publicado') === '1' ? 'Todos os produtos foram publicados.' : 'Todos os produtos foram retirados da loja.');
+        flash(post('publicado') === '1' ? 'Todos os produtos foram publicados.' : 'Todos os produtos foram retirados da loja.'); go('catalogo.php#aba-produtos');
     } elseif (post('acao') === 'loja') {
         $zap = so_digitos(post('whatsapp'));
         if ($zap !== '' && (strlen($zap) < 10 || strlen($zap) > 13)) { flash('O WhatsApp parece incompleto. Use DDD + número, por exemplo (98) 91234-5678.', 'danger'); go('catalogo.php'); }
         if ($zap !== '' && strlen($zap) <= 11) $zap = '55' . $zap;
         config_set($pdo, 'loja_ativa', post('ativa') === '1' ? '1' : '0');
         config_set($pdo, 'loja_whatsapp', $zap);
-        flash(post('ativa') === '1' ? 'Loja ligada: o link já funciona para os clientes.' : 'Loja desligada: os clientes não conseguem mais fazer pedidos.');
+        flash(post('ativa') === '1' ? 'Loja ligada: o link já funciona para os clientes.' : 'Loja desligada: os clientes não conseguem mais fazer pedidos.'); go('catalogo.php#aba-loja');
     } elseif (post('acao') === 'entrega') {
         $ret = post('retirada') === '1'; $del = post('delivery') === '1';
         if (!$ret && !$del) { flash('Deixe pelo menos uma forma de entrega ligada (retirada ou delivery).', 'danger'); go('catalogo.php#entrega'); }
@@ -86,6 +87,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         go('catalogo.php#pagamento');
     } elseif (post('acao') === 'pix_testar') {
         $r = mp_testar($pdo); flash($r['msg'], $r['ok'] ? 'success' : 'danger'); go('catalogo.php#pagamento');
+    } elseif (post('acao') === 'contas_cfg') {
+        config_set($pdo, 'loja_contas', post('contas') === '1' ? '1' : '0');
+        flash(post('contas') === '1' ? 'Contas de clientes ligadas: a loja mostra “Entrar” e “Criar conta” (continua dando para comprar sem conta).' : 'Contas de clientes desligadas: a loja deixa de oferecer login.'); go('catalogo.php#aba-contas');
+    } elseif (post('acao') === 'conta_senha') {
+        $cid = (int)post('id'); $q = $pdo->prepare('SELECT nome FROM loja_contas WHERE id=?'); $q->execute([$cid]); $nm = $q->fetchColumn();
+        if ($nm === false) flash('Conta não encontrada.', 'danger');
+        else {
+            $alf = 'abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXY346789'; $nova = '';   // sem letras/números parecidos (0 O 1 l I)
+            for ($i = 0; $i < 8; $i++) $nova .= $alf[random_int(0, strlen($alf) - 1)];
+            $pdo->prepare('UPDATE loja_contas SET senha=?, falhas=0, bloqueada_ate=NULL WHERE id=?')->execute([password_hash($nova, PASSWORD_DEFAULT), $cid]);
+            $pdo->prepare('DELETE FROM loja_conta_lembrar WHERE conta_id=?')->execute([$cid]);
+            flash('Nova senha de ' . $nm . ': ' . $nova . ' — anote e envie para a cliente (ela pode trocar em Minha conta). Esta senha não aparece de novo.');
+        }
+        go('catalogo.php#aba-contas');
+    } elseif (post('acao') === 'conta_excluir') {
+        $cid = (int)post('id');
+        $pdo->prepare('UPDATE pedidos SET conta_id=NULL WHERE conta_id=?')->execute([$cid]);
+        $pdo->prepare('DELETE FROM loja_contas WHERE id=?')->execute([$cid]);
+        flash('Conta excluída. Os pedidos dela continuam em Pedidos.'); go('catalogo.php#aba-contas');
     } elseif (post('acao') === 'cupom_excluir') {
         $pdo->prepare('DELETE FROM loja_cupons WHERE id=?')->execute([(int)post('id')]);
         flash('Cupom excluído.'); go('catalogo.php#cupons');
@@ -97,6 +117,11 @@ $cE = loja_entrega_cfg($pdo);
 $cupons = [];
 try { $cupons = $pdo->query('SELECT * FROM loja_cupons ORDER BY ativo DESC, id DESC')->fetchAll(); } catch (Throwable) {}
 $hoje = date('Y-m-d');
+$contas = []; $contasOn = true;
+try {
+    $contasOn = contas_ligadas($pdo);
+    $contas = $pdo->query('SELECT c.id, c.nome, c.telefone, c.email, c.ultimo_acesso, c.criado_em, (SELECT COUNT(*) FROM pedidos p WHERE p.conta_id = c.id) AS pedidos FROM loja_contas c ORDER BY c.id DESC LIMIT 300')->fetchAll();
+} catch (Throwable) {}
 $pushSup = wp_suporte(); $pushInsc = 0; $pushUlt = '';
 try { $pushInsc = (int)$pdo->query('SELECT COUNT(*) FROM push_inscricoes')->fetchColumn(); $pushUlt = config_get($pdo, 'push_ultimo'); } catch (Throwable) {}
 $mpc = mp_cfg($pdo); $mpTok = mp_token($pdo); $pixUlt = config_get($pdo, 'pix_ultimo');
@@ -115,12 +140,18 @@ try { $novos = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE origem='Site
 page_start('Minha loja', 'catalogo');
 ?>
 <h1 class="mb-2">Minha loja</h1>
-<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Seções da loja">
-  <a class="btn btn-sm btn-outline-primary" href="#hLoja">Loja</a><a class="btn btn-sm btn-outline-primary" href="#entrega">Entrega e frete</a>
-  <a class="btn btn-sm btn-outline-primary" href="#promocoes">Promoções</a><a class="btn btn-sm btn-outline-primary" href="#cupons">Cupons</a><a class="btn btn-sm btn-outline-primary" href="#pagamento">Pagamento (Pix)</a>
-  <a class="btn btn-sm btn-outline-primary" href="#hPub">Produtos</a><a class="btn btn-sm btn-outline-primary" href="#hImg">Imagem do catálogo</a>
-</nav>
+<ul class="nav nav-tabs mb-3 flex-nowrap flex-lg-wrap lj-abas" id="abasLoja" role="tablist" aria-label="Seções da loja" style="overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:thin">
+  <li class="nav-item" role="presentation"><button class="nav-link active" id="tab-loja" data-bs-toggle="tab" data-bs-target="#aba-loja" type="button" role="tab" aria-controls="aba-loja" aria-selected="true"><i class="bi bi-shop" aria-hidden="true"></i> Loja<?php if ($novos): ?><span class="badge text-bg-danger ms-1" title="Pedidos novos do site"><?= $novos ?></span><?php endif; ?></button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-produtos" data-bs-toggle="tab" data-bs-target="#aba-produtos" type="button" role="tab" aria-controls="aba-produtos" aria-selected="false"><i class="bi bi-grid" aria-hidden="true"></i> Produtos<span class="badge text-bg-light border ms-1"><?= count($lista) ?></span></button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-entrega" data-bs-toggle="tab" data-bs-target="#aba-entrega" type="button" role="tab" aria-controls="aba-entrega" aria-selected="false"><i class="bi bi-truck" aria-hidden="true"></i> Entrega e frete</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-promocoes" data-bs-toggle="tab" data-bs-target="#aba-promocoes" type="button" role="tab" aria-controls="aba-promocoes" aria-selected="false"><i class="bi bi-tags" aria-hidden="true"></i> Promoções<span class="badge text-bg-light border ms-1"><?= count($emPromo) ?></span></button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-pagamento" data-bs-toggle="tab" data-bs-target="#aba-pagamento" type="button" role="tab" aria-controls="aba-pagamento" aria-selected="false"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-contas" data-bs-toggle="tab" data-bs-target="#aba-contas" type="button" role="tab" aria-controls="aba-contas" aria-selected="false"><i class="bi bi-people" aria-hidden="true"></i> Contas<span class="badge text-bg-light border ms-1"><?= count($contas) ?></span></button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-imagem" data-bs-toggle="tab" data-bs-target="#aba-imagem" type="button" role="tab" aria-controls="aba-imagem" aria-selected="false"><i class="bi bi-image" aria-hidden="true"></i> Imagem do catálogo</button></li>
+</ul>
+<div class="tab-content">
 
+<div class="tab-pane fade show active" id="aba-loja" role="tabpanel" aria-labelledby="tab-loja" tabindex="0">
 <section class="cardx mb-3" aria-labelledby="hLoja">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
     <h2 class="fs-5 fw-bold mb-0" id="hLoja"><i class="bi bi-shop" aria-hidden="true"></i> Área do cliente (loja online)
@@ -152,6 +183,59 @@ page_start('Minha loja', 'catalogo');
   <div class="form-text" id="copiado" role="status"><?= $lojaAtiva ? '' : 'Enquanto estiver desligada, quem abrir o link verá um aviso de loja fechada.' ?></div>
 </section>
 
+</div>
+
+<div class="tab-pane fade" id="aba-produtos" role="tabpanel" aria-labelledby="tab-produtos" tabindex="0">
+<section class="mb-4" aria-labelledby="hPub">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <h2 class="fs-5 fw-bold mb-0" id="hPub">Produtos <span class="text-secondary fw-normal fs-6">(<?= count($lista) ?> publicados de <?= count($todos) ?>)</span></h2>
+    <div class="d-flex flex-wrap gap-2">
+      <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="todos"><button class="btn btn-sm btn-outline-secondary" name="publicado" value="1">Publicar todos</button>
+        <button class="btn btn-sm btn-outline-secondary" name="publicado" value="0" onclick="return confirm('Retirar TODOS os produtos da loja?')">Retirar todos</button></form>
+      <a class="btn btn-sm btn-outline-primary" href="produtos.php"><i class="bi bi-pencil" aria-hidden="true"></i> Editar produtos e fotos</a>
+    </div>
+  </div>
+  <?php if (!$todos): ?><p class="text-secondary">Nenhum produto cadastrado ainda. Cadastre em <a href="produtos.php">Produtos</a>.</p><?php endif; ?>
+  <div class="row g-2">
+    <?php foreach ($todos as $p): $pub = (int)$p['no_catalogo'] === 1; ?>
+      <div class="col-12 col-md-6 col-xl-4"><div class="cardx p-2 d-flex gap-2 align-items-center h-100<?= $pub ? '' : ' opacity-75' ?>">
+        <div class="flex-shrink-0 rounded-3 overflow-hidden d-grid" style="width:72px;height:72px;background:var(--bg2);place-items:center;color:var(--pri)">
+          <?php if ($p['foto']): ?><img src="arte.php?produto=<?= (int)$p['id'] ?>&mini=1&v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="" loading="lazy" width="72" height="72" style="width:72px;height:72px;object-fit:cover"><?php else: ?><i class="bi bi-image fs-3 opacity-50" aria-hidden="true"></i><?php endif; ?>
+        </div>
+        <div class="min-w-0 flex-grow-1">
+          <div class="fw-bold text-truncate"><?= e($p['nome']) ?></div>
+          <?php $pl = preco_loja($p, $hoje); ?>
+          <div class="small" style="color:var(--gold)"><?php if ($pl['de']): ?><s class="text-secondary"><?= brl($pl['de']) ?></s> <b><?= brl($pl['preco']) ?></b> <span class="badge text-bg-danger">Promoção<?= $pl['ate'] ? ' até ' . dt($pl['ate']) : '' ?></span><?php else: ?><?= brl($p['valor_venda']) ?><?php endif; ?><?php if (!$p['foto']): ?> <span class="badge text-bg-light border text-secondary">sem foto</span><?php endif; ?></div>
+          <form method="post" class="form-check form-switch mt-1 mb-0"><?= csrf_field() ?><input type="hidden" name="acao" value="publicar"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="publicado" value="<?= $pub ? 0 : 1 ?>">
+            <input class="form-check-input" type="checkbox" role="switch" id="pub<?= (int)$p['id'] ?>"<?= $pub ? ' checked' : '' ?> onchange="this.form.submit()">
+            <label class="form-check-label small" for="pub<?= (int)$p['id'] ?>"><?= $pub ? 'Publicado' : 'Oculto' ?><span class="visually-hidden"> — <?= e($p['nome']) ?></span></label></form>
+          <button type="button" class="btn btn-sm btn-outline-primary mt-1" data-bs-toggle="modal" data-bs-target="#mPromo" data-json="<?= js(['id' => (int)$p['id'], 'preco_promo' => $pl['de'] ? $pl['preco'] : '', 'promo_ate' => $pl['de'] ? ($pl['ate'] ?? '') : '', 'nome' => $p['nome'], 'normal' => brl($p['valor_venda'])]) ?>"><i class="bi bi-tag" aria-hidden="true"></i> Promoção<span class="visually-hidden"> de <?= e($p['nome']) ?></span></button>
+        </div>
+      </div></div>
+    <?php endforeach; ?>
+  </div>
+</section>
+
+<div class="modal fade" id="mPromo" tabindex="-1" aria-labelledby="mPromoT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content">
+  <?= csrf_field() ?><input type="hidden" name="acao" value="promo"><input type="hidden" name="id">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mPromoT">Promoção do produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body">
+    <p class="mb-2"><b id="promoNome"></b><br><span class="text-secondary small">Preço normal: <span id="promoNormal"></span></span></p>
+    <div class="mb-3"><label class="form-label" for="promoPreco">Preço promocional (R$)</label><input class="form-control" id="promoPreco" name="preco_promo" type="number" min="0" step="0.01" inputmode="decimal" aria-describedby="promoAj"><div class="form-text" id="promoAj">Precisa ser menor que o preço normal. Deixe vazio para encerrar a promoção.</div></div>
+    <div><label class="form-label" for="promoAte">Promoção vale até (opcional)</label><input class="form-control" id="promoAte" name="promo_ate" type="date"></div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary">Salvar promoção</button></div>
+</form></div></div>
+<script>
+document.getElementById('mPromo').addEventListener('show.bs.modal', ev => {
+  const j = ev.relatedTarget && ev.relatedTarget.dataset.json; if (!j) return; const d = JSON.parse(j);
+  document.getElementById('promoNome').textContent = d.nome; document.getElementById('promoNormal').textContent = d.normal;
+});
+</script>
+
+</div>
+
+<div class="tab-pane fade" id="aba-entrega" role="tabpanel" aria-labelledby="tab-entrega" tabindex="0">
 <section class="cardx mb-3" id="entrega" aria-labelledby="hEnt">
   <h2 class="fs-5 fw-bold mb-1" id="hEnt"><i class="bi bi-truck" aria-hidden="true"></i> Entrega e frete</h2>
   <p class="text-secondary small mb-3">O cliente escolhe, ao finalizar, entre <b>retirar na loja</b> e <b>delivery</b>. O frete é somado ao total e vira uma linha no pedido (“Frete (delivery)”). O endereço só é pedido no delivery.</p>
@@ -169,6 +253,9 @@ page_start('Minha loja', 'catalogo');
   </form>
 </section>
 
+</div>
+
+<div class="tab-pane fade" id="aba-promocoes" role="tabpanel" aria-labelledby="tab-promocoes" tabindex="0">
 <section class="cardx mb-3" id="promocoes" aria-labelledby="hPromo">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
     <h2 class="fs-5 fw-bold mb-0" id="hPromo"><i class="bi bi-tags" aria-hidden="true"></i> Promoções <span class="text-secondary fw-normal fs-6">(<?= count($emPromo) ?> em promoção agora)</span></h2>
@@ -219,9 +306,12 @@ page_start('Minha loja', 'catalogo');
   <?php else: ?><p class="text-secondary small mb-0">Nenhum cupom criado ainda.</p><?php endif; ?>
 </section>
 
+</div>
+
+<div class="tab-pane fade" id="aba-pagamento" role="tabpanel" aria-labelledby="tab-pagamento" tabindex="0">
 <section class="cardx mb-3" id="pagamento" aria-labelledby="hPag">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
-    <h2 class="fs-5 fw-bold mb-0" id="hPag"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento por Pix (Mercado Pago)
+    <h2 class="fs-5 fw-bold mb-0" id="hPag"><img src="assets/pix.svg" alt="" width="22" height="22" class="align-text-bottom"> Pagamento por Pix <span class="text-secondary fw-normal fs-6">(Mercado Pago <img src="assets/mercadopago.svg" alt="" width="22" height="22" class="align-text-bottom">)</span>
       <?php if ($mpc['pronto']): ?><span class="badge text-bg-success ms-1">Ligado</span><?php elseif (!$mpc['curl']): ?><span class="badge text-bg-danger ms-1">cURL desligado no servidor</span><?php elseif (!$mpc['token']): ?><span class="badge text-bg-warning ms-1">Falta o Access Token</span><?php else: ?><span class="badge text-bg-secondary ms-1">Desligado</span><?php endif; ?></h2>
     <?php if ($pixAguard || $pixPagos): ?><span class="small text-secondary"><?= $pixPagos ?> Pix pago(s) · <?= $pixAguard ?> aguardando</span><?php endif; ?>
   </div>
@@ -252,53 +342,43 @@ page_start('Minha loja', 'catalogo');
   </details>
 </section>
 
-<section class="mb-4" aria-labelledby="hPub">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-    <h2 class="fs-5 fw-bold mb-0" id="hPub">Produtos <span class="text-secondary fw-normal fs-6">(<?= count($lista) ?> publicados de <?= count($todos) ?>)</span></h2>
-    <div class="d-flex flex-wrap gap-2">
-      <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="todos"><button class="btn btn-sm btn-outline-secondary" name="publicado" value="1">Publicar todos</button>
-        <button class="btn btn-sm btn-outline-secondary" name="publicado" value="0" onclick="return confirm('Retirar TODOS os produtos da loja?')">Retirar todos</button></form>
-      <a class="btn btn-sm btn-outline-primary" href="produtos.php"><i class="bi bi-pencil" aria-hidden="true"></i> Editar produtos e fotos</a>
-    </div>
-  </div>
-  <?php if (!$todos): ?><p class="text-secondary">Nenhum produto cadastrado ainda. Cadastre em <a href="produtos.php">Produtos</a>.</p><?php endif; ?>
-  <div class="row g-2">
-    <?php foreach ($todos as $p): $pub = (int)$p['no_catalogo'] === 1; ?>
-      <div class="col-12 col-md-6 col-xl-4"><div class="cardx p-2 d-flex gap-2 align-items-center h-100<?= $pub ? '' : ' opacity-75' ?>">
-        <div class="flex-shrink-0 rounded-3 overflow-hidden d-grid" style="width:72px;height:72px;background:var(--bg2);place-items:center;color:var(--pri)">
-          <?php if ($p['foto']): ?><img src="arte.php?produto=<?= (int)$p['id'] ?>&mini=1&v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="" loading="lazy" width="72" height="72" style="width:72px;height:72px;object-fit:cover"><?php else: ?><i class="bi bi-image fs-3 opacity-50" aria-hidden="true"></i><?php endif; ?>
-        </div>
-        <div class="min-w-0 flex-grow-1">
-          <div class="fw-bold text-truncate"><?= e($p['nome']) ?></div>
-          <?php $pl = preco_loja($p, $hoje); ?>
-          <div class="small" style="color:var(--gold)"><?php if ($pl['de']): ?><s class="text-secondary"><?= brl($pl['de']) ?></s> <b><?= brl($pl['preco']) ?></b> <span class="badge text-bg-danger">Promoção<?= $pl['ate'] ? ' até ' . dt($pl['ate']) : '' ?></span><?php else: ?><?= brl($p['valor_venda']) ?><?php endif; ?><?php if (!$p['foto']): ?> <span class="badge text-bg-light border text-secondary">sem foto</span><?php endif; ?></div>
-          <form method="post" class="form-check form-switch mt-1 mb-0"><?= csrf_field() ?><input type="hidden" name="acao" value="publicar"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="publicado" value="<?= $pub ? 0 : 1 ?>">
-            <input class="form-check-input" type="checkbox" role="switch" id="pub<?= (int)$p['id'] ?>"<?= $pub ? ' checked' : '' ?> onchange="this.form.submit()">
-            <label class="form-check-label small" for="pub<?= (int)$p['id'] ?>"><?= $pub ? 'Publicado' : 'Oculto' ?><span class="visually-hidden"> — <?= e($p['nome']) ?></span></label></form>
-          <button type="button" class="btn btn-sm btn-outline-primary mt-1" data-bs-toggle="modal" data-bs-target="#mPromo" data-json="<?= js(['id' => (int)$p['id'], 'preco_promo' => $pl['de'] ? $pl['preco'] : '', 'promo_ate' => $pl['de'] ? ($pl['ate'] ?? '') : '', 'nome' => $p['nome'], 'normal' => brl($p['valor_venda'])]) ?>"><i class="bi bi-tag" aria-hidden="true"></i> Promoção<span class="visually-hidden"> de <?= e($p['nome']) ?></span></button>
-        </div>
-      </div></div>
-    <?php endforeach; ?>
-  </div>
+</div>
+
+<div class="tab-pane fade" id="aba-contas" role="tabpanel" aria-labelledby="tab-contas" tabindex="0">
+<section class="cardx mb-3" id="contas" aria-labelledby="hContas">
+  <h2 class="fs-5 fw-bold mb-1" id="hContas"><i class="bi bi-people" aria-hidden="true"></i> Contas de clientes <span class="text-secondary fw-normal fs-6">(login opcional)</span></h2>
+  <p class="text-secondary small">O cliente pode criar uma conta na loja para não digitar nome, telefone, e-mail e endereço de novo. <b>Quem não quer conta continua comprando normalmente, sem login.</b> Com a conta, ele também vê todos os pedidos dele em “Acompanhar pedido” sem digitar o telefone.</p>
+  <form method="post" class="d-flex flex-wrap align-items-center gap-3">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="contas_cfg">
+    <div class="form-check form-switch fs-6 mb-0"><input class="form-check-input" type="checkbox" role="switch" id="contasOn" name="contas" value="1"<?= $contasOn ? ' checked' : '' ?>><label class="form-check-label" for="contasOn">Oferecer contas de clientes na loja</label></div>
+    <button class="btn btn-primary btn-sm">Salvar</button>
+  </form>
 </section>
+<section class="cardx mb-3" aria-labelledby="hContasLista">
+  <h2 class="fs-6 fw-bold" id="hContasLista">Contas criadas (<?= count($contas) ?>)</h2>
+  <?php if (!$contas): ?><p class="text-secondary small mb-0">Ainda não há contas. Elas aparecem aqui quando os clientes criarem.</p><?php else: ?>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+    <thead><tr><th>Cliente</th><th>Contato</th><th class="text-center">Pedidos</th><th>Último acesso</th><th class="text-end"><span class="visually-hidden">Ações</span></th></tr></thead>
+    <tbody>
+    <?php foreach ($contas as $c): ?>
+      <tr>
+        <td><b><?= e($c['nome']) ?></b><div class="small text-secondary">desde <?= dt(substr((string)$c['criado_em'], 0, 10)) ?></div></td>
+        <td class="small"><?= e($c['telefone']) ?><br><span class="text-secondary"><?= e($c['email']) ?></span></td>
+        <td class="text-center"><?= (int)$c['pedidos'] ?></td>
+        <td class="small text-secondary"><?= $c['ultimo_acesso'] ? e(date('d/m/Y H:i', strtotime((string)$c['ultimo_acesso']))) : '—' ?></td>
+        <td class="text-end text-nowrap">
+          <form method="post" class="d-inline" onsubmit="return confirm('Criar uma nova senha para <?= e(addslashes($c['nome'])) ?>? A senha antiga deixa de valer.')"><?= csrf_field() ?><input type="hidden" name="acao" value="conta_senha"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-sm btn-outline-secondary" title="Para quando a cliente esqueceu a senha"><i class="bi bi-key" aria-hidden="true"></i> Nova senha<span class="visually-hidden"> de <?= e($c['nome']) ?></span></button></form>
+          <form method="post" class="d-inline" onsubmit="return confirm('Excluir a conta de <?= e(addslashes($c['nome'])) ?>? Os pedidos dela continuam em Pedidos.')"><?= csrf_field() ?><input type="hidden" name="acao" value="conta_excluir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-sm btn-icon" aria-label="Excluir a conta de <?= e($c['nome']) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button></form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody></table></div>
+  <div class="form-text mt-2">Não há recuperação de senha por e-mail. Se a cliente esquecer, use “Nova senha”: o sistema cria uma senha temporária que aparece uma vez na tela, e você envia para ela.</div>
+  <?php endif; ?>
+</section>
+</div>
 
-<div class="modal fade" id="mPromo" tabindex="-1" aria-labelledby="mPromoT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content">
-  <?= csrf_field() ?><input type="hidden" name="acao" value="promo"><input type="hidden" name="id">
-  <div class="modal-header"><h2 class="modal-title fs-5" id="mPromoT">Promoção do produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
-  <div class="modal-body">
-    <p class="mb-2"><b id="promoNome"></b><br><span class="text-secondary small">Preço normal: <span id="promoNormal"></span></span></p>
-    <div class="mb-3"><label class="form-label" for="promoPreco">Preço promocional (R$)</label><input class="form-control" id="promoPreco" name="preco_promo" type="number" min="0" step="0.01" inputmode="decimal" aria-describedby="promoAj"><div class="form-text" id="promoAj">Precisa ser menor que o preço normal. Deixe vazio para encerrar a promoção.</div></div>
-    <div><label class="form-label" for="promoAte">Promoção vale até (opcional)</label><input class="form-control" id="promoAte" name="promo_ate" type="date"></div>
-  </div>
-  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary">Salvar promoção</button></div>
-</form></div></div>
-<script>
-document.getElementById('mPromo').addEventListener('show.bs.modal', ev => {
-  const j = ev.relatedTarget && ev.relatedTarget.dataset.json; if (!j) return; const d = JSON.parse(j);
-  document.getElementById('promoNome').textContent = d.nome; document.getElementById('promoNormal').textContent = d.normal;
-});
-</script>
-
+<div class="tab-pane fade" id="aba-imagem" role="tabpanel" aria-labelledby="tab-imagem" tabindex="0">
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
   <h2 class="fs-5 fw-bold mb-0" id="hImg">Imagem do catálogo <span class="text-secondary fw-normal fs-6">(para WhatsApp ou impressão)</span></h2>
   <div class="d-flex flex-wrap gap-2">
@@ -356,4 +436,24 @@ document.getElementById('btnBaixar').onclick = async ev => {
   btn.disabled = false; btn.innerHTML = txt;
 };
 </script>
-<?php endif; page_end();
+<?php endif; ?>
+</div><!-- /aba imagem -->
+</div><!-- /tab-content -->
+<script>
+// Abas de Minha loja: lembra a aba pelo endereço (#aba-entrega) e abre a aba certa quando o endereço aponta para uma seção dentro dela (ex.: #cupons)
+(() => {
+  const abas = document.getElementById('abasLoja'); if (!abas) return;
+  const botao = pane => document.getElementById('tab-' + pane.id.replace(/^aba-/, ''));
+  function abrir() {
+    const h = decodeURIComponent(location.hash.slice(1)); if (!h) return;
+    const alvo = document.getElementById(h); if (!alvo) return;
+    const pane = alvo.classList.contains('tab-pane') ? alvo : alvo.closest('.tab-pane'); if (!pane) return;
+    const b = botao(pane); if (b) { bootstrap.Tab.getOrCreateInstance(b).show(); if (!alvo.classList.contains('tab-pane')) setTimeout(() => alvo.scrollIntoView({block: 'start'}), 200); }
+  }
+  abas.addEventListener('shown.bs.tab', ev => { history.replaceState(null, '', '#' + ev.target.dataset.bsTarget.slice(1)); ev.target.scrollIntoView({block: 'nearest', inline: 'center'}); });
+  window.addEventListener('hashchange', abrir);
+  // o Bootstrap só carrega no fim da página: espera o carregamento antes de abrir a aba do endereço
+  if (window.bootstrap) abrir(); else window.addEventListener('load', abrir);
+})();
+</script>
+<?php page_end();

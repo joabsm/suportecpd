@@ -160,7 +160,13 @@ function mp_conferir_pix(PDO $pdo, array $px, bool $forcar = false): array {
             $u->execute([$estado, $estado === 'Pago' ? date('Y-m-d H:i:s') : null, $px['id']]);
             if ($u->rowCount() === 1) {
                 if ($estado === 'Pago') {
-                    $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d')]);
+                    $idPag = (string)($o['transactions']['payments'][0]['id'] ?? '');
+                    $idPag = preg_match('/^[A-Za-z0-9_-]{1,60}$/', $idPag) ? $idPag : null;
+                    try {   // com os códigos do Mercado Pago (aparecem no comprovante); se o banco ainda não tem as colunas, grava sem eles
+                        $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento, mp_order, mp_pagamento) VALUES (?,?,?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d'), $px['mp_order'], $idPag]);
+                    } catch (Throwable) {
+                        $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d')]);
+                    }
                     $primeiraVez = true;
                 }
                 // o selo do pedido acompanha o Pix mais recente (um Pix pago sempre vale)
@@ -184,20 +190,28 @@ function mp_conferir_pedido(PDO $pdo, int $pedido, bool $forcar = false): array 
 }
 
 /**
- * Gera um novo Pix para o pedido (se o anterior venceu, foi recusado ou nunca saiu). Se o Pix atual ainda vale, devolve ele mesmo.
- * Antes de criar outro, confere o antigo uma última vez: se já foi pago, não cria.
+ * Gera um novo Pix para o pedido, cobrando o que ainda falta pagar. Se o Pix atual ainda vale E tem o valor certo, devolve ele mesmo.
+ * Se venceu, foi recusado, nunca saiu ou ficou com valor diferente (a Rainha mudou o pedido ou registrou um pagamento), cancela o antigo e cria outro.
+ * Antes de cancelar, confere o antigo uma última vez: se já foi pago, o pagamento é registrado e não se cobra duas vezes.
  */
 function mp_novo_pix(PDO $pdo, int $pedido): array {
     $px = pix_do_pedido($pdo, $pedido);
     if ($px) {
-        $c = mp_conferir_pix($pdo, $px, true);
+        mp_conferir_pix($pdo, $px, true);
         $px = pix_do_pedido($pdo, $pedido);
-        if ($px['status'] === 'Pago') return ['ok' => false, 'erro' => 'Este pedido já foi pago. Obrigada!', 'pix' => $px];
         if ($px['status'] === 'Aguardando') {
-            if (!pix_vencido($px)) return ['ok' => true, 'erro' => null, 'pix' => $px];
+            if (!pix_vencido($px) && abs((float)$px['valor'] - pedido_saldo($pdo, $pedido)) < 0.01) return ['ok' => true, 'erro' => null, 'pix' => $px];
+            $venceu = pix_vencido($px);
             mp_cancelar($pdo, (string)$px['mp_order']);
-            $pdo->prepare("UPDATE pedido_pix SET status='Expirado' WHERE id=? AND status='Aguardando'")->execute([$px['id']]);
+            mp_conferir_pix($pdo, $px, true);   // se pagou no meio do caminho, registra agora
+            $fim = $venceu ? 'Expirado' : 'Cancelado';   // venceu pelo prazo x ficou com valor errado
+            $pdo->prepare("UPDATE pedido_pix SET status=? WHERE id=? AND status IN ('Aguardando','Cancelado')")->execute([$fim, $px['id']]);
+            $pdo->prepare("UPDATE pedidos SET pgto_status=? WHERE id=? AND pgto_status IN ('Aguardando','Cancelado')")->execute([$fim, $pedido]);
         }
+    }
+    if (pedido_saldo($pdo, $pedido) < PIX_MINIMO) {
+        $v = $pdo->prepare('SELECT valor FROM pedidos WHERE id = ?'); $v->execute([$pedido]);
+        return ['ok' => false, 'erro' => (float)$v->fetchColumn() > 0 ? 'Este pedido já está pago. Obrigada!' : 'O valor do pedido ainda será confirmado pela loja.', 'pix' => pix_do_pedido($pdo, $pedido)];
     }
     return mp_criar_pix($pdo, $pedido);
 }

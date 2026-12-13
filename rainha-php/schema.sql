@@ -93,6 +93,32 @@ CREATE TABLE venda_itens (
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+CREATE TABLE loja_contas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  nome VARCHAR(120) NOT NULL,
+  telefone VARCHAR(30) NOT NULL,
+  tel_chave VARCHAR(15) NOT NULL,                 -- só os dígitos do telefone (sem o 55) para entrar e não repetir
+  email VARCHAR(120) NOT NULL,
+  endereco TEXT NULL,                             -- endereço padrão para delivery
+  senha VARCHAR(255) NOT NULL,                    -- hash (password_hash); a senha nunca é guardada
+  falhas INT NOT NULL DEFAULT 0,
+  bloqueada_ate DATETIME NULL,
+  ultimo_acesso DATETIME NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_conta_tel (tel_chave),
+  UNIQUE KEY uk_conta_email (email)
+) ENGINE=InnoDB;
+
+CREATE TABLE loja_conta_lembrar (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  conta_id INT NOT NULL,
+  seletor CHAR(16) NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expira DATETIME NOT NULL,
+  UNIQUE KEY uk_cl_seletor (seletor),
+  FOREIGN KEY (conta_id) REFERENCES loja_contas(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE pedidos (
   id INT AUTO_INCREMENT PRIMARY KEY,
   cliente_id INT NULL,
@@ -116,6 +142,8 @@ CREATE TABLE pedidos (
   email_contato VARCHAR(120) NULL,                -- e-mail informado na loja (o Mercado Pago exige para gerar o Pix)
   pgto_forma VARCHAR(10) NULL,                    -- 'Pix' (pagar agora, pela loja) ou 'Depois' (combinar o pagamento)
   pgto_status VARCHAR(12) NULL,                   -- situação do Pix mais recente: Aguardando, Pago, Expirado, Recusado, Cancelado, Erro
+  conta_id INT NULL,                              -- conta de cliente da loja (login opcional) que fez o pedido
+  KEY idx_pedido_conta (conta_id),
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
@@ -200,6 +228,8 @@ CREATE TABLE pedido_pagamentos (
   valor DECIMAL(10,2) NOT NULL,
   forma VARCHAR(30) NOT NULL,
   data_pagamento DATE NOT NULL,
+  mp_order VARCHAR(40) NULL,          -- Pix pelo site: código da order no Mercado Pago (aparece no comprovante)
+  mp_pagamento VARCHAR(60) NULL,      -- Pix pelo site: código do pagamento no Mercado Pago
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

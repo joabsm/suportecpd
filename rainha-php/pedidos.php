@@ -7,6 +7,7 @@ require __DIR__ . '/includes/whats.php';
 require_once __DIR__ . '/includes/loja.php';
 require_once __DIR__ . '/includes/webpush.php';
 require_once __DIR__ . '/includes/mercadopago.php';
+require_once __DIR__ . '/includes/contas.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -110,9 +111,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($a === 'salvar') {
         $nome = post('cliente_nome');
         if ($nome === '') { flash('Informe o cliente.', 'danger'); go('pedidos.php'); }
+        $valorAntes = null;
         if ($id) {
-            $st = $pdo->prepare('SELECT status FROM pedidos WHERE id=?'); $st->execute([$id]);
-            if ($st->fetchColumn() === 'Entregue') { flash('Pedido entregue não pode ser editado. Volte o status para alterar.', 'danger'); go('pedidos.php'); }
+            $st = $pdo->prepare('SELECT status, valor FROM pedidos WHERE id=?'); $st->execute([$id]);
+            $stRow = $st->fetch();
+            if (($stRow['status'] ?? '') === 'Entregue') { flash('Pedido entregue não pode ser editado. Volte o status para alterar.', 'danger'); go('pedidos.php'); }
+            $valorAntes = $stRow ? (float)$stRow['valor'] : null;
         }
         $itens = pedido_itens_post($pdo);              // produtos do pedido (opcional)
         $precisa = [];
@@ -172,6 +176,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($antigo && $antigo !== $atual) arte_apagar($antigo);
         flash('Pedido salvo.');
+        if ($valorAntes !== null && abs($valorAntes - $valor) > 0.009 && $pedidoId) {   // o valor mudou: a cliente vê o novo valor em "Acompanhar pedido" e, se ativou avisos, recebe notificação
+            $faltaAgora = round($valor - pago_do_pedido($pdo, (int)$pedidoId), 2);
+            push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': valor atualizado', 'Novo valor: ' . brl($valor) . ($faltaAgora > 0.009 ? '. Falta pagar ' . brl($faltaAgora) . '. Toque para ver e pagar.' : '. Toque para ver.'));
+            flash('Pedido salvo. A cliente já vê o novo valor (' . brl($valor) . ') em “Acompanhar pedido”' . ($faltaAgora > 0.009 ? ' e pode pagar o que falta (' . brl($faltaAgora) . ') pelo Pix, se o Pix estiver ligado.' : '.'));
+        }
         if ($atual && $arteStatus === 'Enviada' && ($novaArte || $antesSt !== 'Enviada') && $pedidoId)
             push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': sua arte está pronta!', 'Toque para ver e aprovar a arte do seu pedido.');
     } elseif ($a === 'pagar') {
@@ -185,6 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $forma = in_array(post('forma'), FORMAS, true) ? post('forma') : 'Pix';
             $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$id, $v, $forma, post('data') ?: date('Y-m-d')]);
             flash('Pagamento de ' . brl($v) . ' registrado.');
+            push_avisar($pdo, $id, 'Pedido nº ' . $id . ': pagamento recebido', 'Recebemos ' . brl($v) . '. Toque para ver o comprovante.');
         }
     } elseif ($a === 'status' && in_array(post('status'), STATUS, true)) {
         $novo = post('status');
@@ -264,8 +274,13 @@ if (!empty($_SESSION['avisar'])) {
     }
 }
 $pags = [];
-foreach ($pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id') as $g)
-    $pags[$g['pedido_id']][] = ['id' => (int)$g['id'], 'valor' => $g['valor'], 'forma' => $g['forma'], 'data' => $g['data_pagamento']];
+$telPedido = []; $nomePedido = [];
+foreach ($pedidos as $o) { $telPedido[$o['id']] = $o['telefone']; $nomePedido[$o['id']] = explode(' ', trim($o['cliente_nome']))[0]; }
+foreach ($pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id') as $g) {
+    $link = comprovante_url($pdo, (int)$g['id']);   // link assinado: abre o comprovante sem login
+    $pags[$g['pedido_id']][] = ['id' => (int)$g['id'], 'valor' => $g['valor'], 'forma' => $g['forma'], 'data' => $g['data_pagamento'], 'link' => $link,
+        'wa' => wa_link($telPedido[$g['pedido_id']] ?? '', 'Olá, ' . ($nomePedido[$g['pedido_id']] ?? '') . '! Segue o comprovante do pagamento de ' . brl($g['valor']) . ' do pedido nº ' . $g['pedido_id'] . ': ' . $link)];
+}
 
 page_start('Pedidos', 'pedidos');
 ?>
@@ -518,10 +533,12 @@ document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
     const row = document.createElement('div'); row.className = 'li';
     const info = document.createElement('span');
     info.textContent = p.data.split('-').reverse().join('/') + ' · ' + p.forma + ' · ' + fmt(p.valor);
+    const ac = document.createElement('span'); ac.className = 'd-flex gap-1';
+    ac.innerHTML = '<a class="btn btn-icon" target="_blank" rel="noopener" href="' + p.link + '" aria-label="Ver o comprovante deste pagamento" title="Comprovante"><i class="bi bi-receipt" aria-hidden="true"></i></a><a class="btn btn-icon" target="_blank" rel="noopener" href="' + p.wa + '" aria-label="Enviar o comprovante pelo WhatsApp" title="Enviar comprovante no WhatsApp"><i class="bi bi-whatsapp" aria-hidden="true"></i></a>';
     const f = document.createElement('form'); f.method = 'post';
     f.innerHTML = '<input type="hidden" name="csrf" value="' + CSRF + '"><input type="hidden" name="acao" value="excluir_pagamento"><input type="hidden" name="id" value="' + p.id + '"><button class="btn btn-icon" aria-label="Excluir este pagamento"><i class="bi bi-trash" aria-hidden="true"></i></button>';
     f.onsubmit = () => confirm('Excluir este pagamento?');
-    row.append(info, f); box.append(row);
+    ac.append(f); row.append(info, ac); box.append(row);
   });
 });
 document.getElementById('mPed').addEventListener('show.bs.modal', ev => {

@@ -150,11 +150,29 @@ function loja_pagina_inicio(string $titulo, string $extraHead = ''): void { ?>
 </head>
 <body class="loja">
 <?php }
-function loja_cabecalho(string $ativa = ''): void { ?>
+function loja_cabecalho(string $ativa = ''): void {
+    // Login opcional: "Entrar" (ou "Olá, Maria" se já entrou). Na vitrine abre uma janela, para não perder o pedido que está sendo montado.
+    $contaHtml = '';
+    try {
+        require_once __DIR__ . '/contas.php';
+        $pdo = $GLOBALS['pdo'] ?? null;
+        if ($pdo instanceof PDO && contas_ligadas($pdo) && $ativa !== 'conta') {
+            if ($c = conta_atual($pdo)) {
+                $pri = e(explode(' ', trim((string)$c['nome']))[0]);
+                $contaHtml = '<a class="btn btn-sm btn-outline-primary" id="btnConta" href="minha_conta.php" aria-label="Minha conta (' . $pri . ')"><i class="bi bi-person-check" aria-hidden="true"></i> <span>Olá, ' . $pri . '</span></a>';
+            } elseif ($ativa === 'loja') {
+                $contaHtml = '<button type="button" class="btn btn-sm btn-outline-primary" id="btnConta" aria-label="Entrar na minha conta"><i class="bi bi-person" aria-hidden="true"></i> <span>Entrar</span></button>';
+            } else {
+                $contaHtml = '<a class="btn btn-sm btn-outline-primary" id="btnConta" href="minha_conta.php?voltar=' . e($ativa === 'acompanhar' ? 'acompanhar' : 'loja') . '" aria-label="Entrar na minha conta"><i class="bi bi-person" aria-hidden="true"></i> <span>Entrar</span></a>';
+            }
+        }
+    } catch (Throwable) { $contaHtml = ''; }
+?>
 <header class="lj-top">
   <div class="container lj-top-in">
     <a class="brand text-decoration-none" href="loja.php" aria-label="Rainha dos Personalizados, início da loja"><i class="bi bi-gem" aria-hidden="true"></i><div><b>Rainha</b><small>DOS PERSONALIZADOS</small></div></a>
     <nav class="lj-nav" aria-label="Menu da loja">
+      <?= $contaHtml ?>
       <a class="btn btn-sm btn-outline-primary<?= $ativa === 'acompanhar' ? ' active' : '' ?>" href="acompanhar.php" aria-label="Acompanhar pedido"><i class="bi bi-search" aria-hidden="true"></i> <span>Acompanhar pedido</span></a>
       <?php if ($ativa === 'loja'): ?><button type="button" class="btn btn-sm btn-primary position-relative" id="btnCarrinho" aria-label="Abrir meu pedido"><i class="bi bi-bag-heart" aria-hidden="true"></i> <span>Meu pedido</span> <span class="badge rounded-pill bg-light text-primary ms-1" id="cartCount">0</span></button><?php endif; ?>
     </nav>

@@ -141,6 +141,13 @@ function lista_migracoes(): array {
             if (!mg_tem_coluna($pdo, 'pedidos', 'pgto_status')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN pgto_status VARCHAR(12) NULL');
             if (!mg_tem_tabela($pdo, 'pedido_pix')) $pdo->exec('CREATE TABLE pedido_pix (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, mp_order VARCHAR(40) NOT NULL, valor DECIMAL(10,2) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT \'Aguardando\', qr TEXT NULL, qr_img MEDIUMTEXT NULL, url VARCHAR(300) NULL, expira DATETIME NULL, checado DATETIME NULL, pago_em DATETIME NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_pix_order (mp_order), KEY idx_pix_pedido (pedido_id), FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB');
         }],
+        '2026-12-16_contas_comprovante' => ['Loja: contas de clientes (login opcional) e dados do comprovante de pagamento', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'loja_contas')) $pdo->exec('CREATE TABLE loja_contas (id INT AUTO_INCREMENT PRIMARY KEY, nome VARCHAR(120) NOT NULL, telefone VARCHAR(30) NOT NULL, tel_chave VARCHAR(15) NOT NULL, email VARCHAR(120) NOT NULL, endereco TEXT NULL, senha VARCHAR(255) NOT NULL, falhas INT NOT NULL DEFAULT 0, bloqueada_ate DATETIME NULL, ultimo_acesso DATETIME NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_conta_tel (tel_chave), UNIQUE KEY uk_conta_email (email)) ENGINE=InnoDB');
+            if (!mg_tem_tabela($pdo, 'loja_conta_lembrar')) $pdo->exec('CREATE TABLE loja_conta_lembrar (id INT AUTO_INCREMENT PRIMARY KEY, conta_id INT NOT NULL, seletor CHAR(16) NOT NULL, token_hash CHAR(64) NOT NULL, expira DATETIME NOT NULL, UNIQUE KEY uk_cl_seletor (seletor), FOREIGN KEY (conta_id) REFERENCES loja_contas(id) ON DELETE CASCADE) ENGINE=InnoDB');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'conta_id')) { $pdo->exec('ALTER TABLE pedidos ADD COLUMN conta_id INT NULL'); $pdo->exec('ALTER TABLE pedidos ADD KEY idx_pedido_conta (conta_id)'); }
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'mp_order')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN mp_order VARCHAR(40) NULL');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'mp_pagamento')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN mp_pagamento VARCHAR(60) NULL');
+        }],
     ];
 }
 
@@ -160,5 +167,33 @@ function rodar_migracoes(PDO $pdo): array {
         $pdo->prepare('INSERT INTO migracoes_aplicadas (id) VALUES (?)')->execute([$id]);
         $rel[] = $desc;
     }
+    schema_marcar($pdo);
     return $rel;
+}
+
+/** Guarda em qual versão do sistema o banco foi conferido (para não repetir a conferência a cada página). */
+function schema_marcar(PDO $pdo, string $valor = ''): void {
+    $v = $valor !== '' ? $valor : (is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '');
+    if ($v === '') return;
+    try { $pdo->prepare('INSERT INTO configuracoes (chave, valor) VALUES (?,?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)')->execute(['schema_versao', $v]); } catch (Throwable) {}
+}
+
+/**
+ * Se os arquivos foram trocados à mão (FTP) e o atualizador não rodou, atualiza o banco sozinho, uma vez por versão.
+ * Nunca derruba a página: se der erro, anota em configuracoes.schema_erro e segue (dá para rodar de novo em Atualizações).
+ */
+function schema_garantir(PDO $pdo, string $versao): void {
+    $trancou = false;
+    try {
+        $trancou = (bool)$pdo->query("SELECT GET_LOCK('rainha_migrar', 0)")->fetchColumn();
+        if (!$trancou) return;   // outra página já está atualizando
+        try { rodar_migracoes($pdo); $pdo->prepare('DELETE FROM configuracoes WHERE chave = ?')->execute(['schema_erro']); }
+        catch (Throwable $x) {
+            schema_marcar($pdo, $versao);   // não tenta de novo a cada página
+            $pdo->prepare('INSERT INTO configuracoes (chave, valor) VALUES (?,?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)')->execute(['schema_erro', mb_substr(date('d/m/Y H:i') . ' · ' . $x->getMessage(), 0, 500)]);
+        }
+    } catch (Throwable) {
+    } finally {
+        if ($trancou) { try { $pdo->query("SELECT RELEASE_LOCK('rainha_migrar')")->fetchColumn(); } catch (Throwable) {} }
+    }
 }

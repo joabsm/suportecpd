@@ -159,6 +159,53 @@
   $('fCupom').addEventListener('change', () => { $('fCupom').value = $('fCupom').value.trim().toUpperCase(); cotar(); });
   montarEntrega();
 
+  /* ---------- Conta do cliente (opcional) ---------- */
+  let conta = D.conta || null;
+  const mConta = D.contas ? new bootstrap.Modal($('mConta')) : null;
+  let reabrirCarrinho = false;
+  const criarConta = () => !!(D.contas && !conta && $('fCriar') && $('fCriar').checked);
+  function atualizarConta() {
+    if (!D.contas) return;
+    const b = $('btnConta');
+    if (b && conta && b.tagName !== 'A') {   // o botão "Entrar" vira "Olá, Maria"
+      const a = document.createElement('a'), pri = conta.nome.split(' ')[0];
+      a.id = 'btnConta'; a.className = 'btn btn-sm btn-outline-primary'; a.href = 'minha_conta.php'; a.setAttribute('aria-label', 'Minha conta (' + pri + ')');
+      a.innerHTML = '<i class="bi bi-person-check" aria-hidden="true"></i> <span>Olá, ' + esc(pri) + '</span>'; b.replaceWith(a);
+    }
+    $('contaBox').hidden = false; $('contaOff').hidden = !!conta; $('contaOn').hidden = !conta; if (conta) $('contaNome').textContent = conta.nome;
+    $('grpCriar').hidden = !!conta;
+    montarPagamento();
+  }
+  function preencher() {   // só preenche o que está vazio (não apaga o que a pessoa já digitou)
+    if (!conta) return;
+    [['fNome', conta.nome], ['fTel', conta.telefone], ['fEmail', conta.email], ['fEnd', conta.endereco]].forEach(([id, v]) => { if (v && !$(id).value.trim()) $(id).value = v; });
+  }
+  function abrirConta(doCarrinho) {
+    erro($('contaErro'), '');
+    if (doCarrinho) { reabrirCarrinho = true; $('mCarrinho').addEventListener('hidden.bs.modal', () => mConta.show(), {once: true}); mCart.hide(); }
+    else mConta.show();
+  }
+  async function enviarConta(form, btn, acao) {
+    erro($('contaErro'), '');
+    const fd = new FormData(form); fd.set('csrf', D.csrf); fd.set('ajax', '1'); fd.set('acao', acao);
+    const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Aguarde…';
+    try {
+      const r = await fetch('minha_conta.php', {method: 'POST', body: fd, headers: {'Accept': 'application/json'}});
+      let j; try { j = await r.json(); } catch (e) { throw new Error(r.status === 419 ? 'A página ficou aberta por muito tempo. Recarregue a página.' : 'Não foi possível agora. Confira sua conexão e tente de novo.'); }
+      if (!j.ok) throw new Error(j.msg);
+      conta = j.conta; form.reset(); atualizarConta(); preencher(); mConta.hide(); aviso(j.msg);
+    } catch (e) { erro($('contaErro'), e.message); }
+    finally { btn.disabled = false; btn.textContent = txt; }
+  }
+  if (D.contas) {
+    if ($('btnConta') && $('btnConta').tagName === 'BUTTON') $('btnConta').onclick = () => abrirConta(false);
+    $('contaEntrar').onclick = () => abrirConta(true);
+    $('mConta').addEventListener('hidden.bs.modal', () => { if (reabrirCarrinho) { reabrirCarrinho = false; mCart.show(); } });
+    $('fLogin').addEventListener('submit', ev => { ev.preventDefault(); enviarConta($('fLogin'), $('lgBtn'), 'entrar'); });
+    $('fNova').addEventListener('submit', ev => { ev.preventDefault(); enviarConta($('fNova'), $('ncBtn'), 'criar'); });
+    $('fCriar').addEventListener('change', () => { $('grpSenha').hidden = !$('fCriar').checked; if ($('fCriar').checked) setTimeout(() => $('fSenha').focus(), 50); montarPagamento(); });
+  }
+
   /* ---------- Pagamento por Pix (só aparece se a loja ligou o Pix e se todos os itens têm preço) ---------- */
   const PX = D.pix || {ativo: false, minimo: 1};
   let ultimoTotal = 0;
@@ -172,7 +219,8 @@
     else document.querySelectorAll('input[name="pgto"]').forEach(r => { r.checked = false; });
     document.querySelectorAll('#grpPgto .lj-op').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
     const pix = ok && pgtoAtual() === 'Pix';
-    $('grpEmail').hidden = !pix;
+    $('grpEmail').hidden = !(pix || criarConta());
+    $('grpEmail').querySelector('.form-text').textContent = pix ? 'O Mercado Pago exige o e-mail para gerar o Pix.' : 'Usado para entrar na sua conta.';
     $('cartEnviar').querySelector('span').textContent = pix ? 'Finalizar e gerar o Pix' : 'Finalizar pedido';
   }
   document.querySelectorAll('input[name="pgto"]').forEach(r => r.addEventListener('change', montarPagamento));
@@ -224,7 +272,7 @@
   };
   $('btnCarrinho').onclick = () => { passo('itens'); renderCart(); mCart.show(); };
   $('cartMais').onclick = () => mCart.hide();
-  $('cartAvancar').onclick = () => { passo('dados'); montarEntrega(); cotar(); setTimeout(() => $('fNome').focus(), 300); };
+  $('cartAvancar').onclick = () => { passo('dados'); montarEntrega(); atualizarConta(); preencher(); cotar(); setTimeout(() => $('fNome').focus(), 300); };
   $('cartVoltar').onclick = () => passo('itens');
   $('okNovo').onclick = () => { mCart.hide(); };
 
@@ -238,7 +286,11 @@
     if (dig.length < 10 || dig.length > 13) { erro($('cartErro'), 'Informe o telefone com DDD, por exemplo (98) 91234-5678.'); $('fTel').focus(); return; }
     if (entregaAtual() === 'Delivery' && end.length < 10) { erro($('cartErro'), 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).'); $('fEnd').focus(); return; }
     if (!$('grpPgto').hidden && pgtoAtual() === 'Pix' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test($('fEmail').value.trim())) { erro($('cartErro'), 'Informe um e-mail válido. O Mercado Pago exige o e-mail para gerar o Pix.'); $('fEmail').focus(); return; }
+    const criar = criarConta();
+    if (criar && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test($('fEmail').value.trim())) { erro($('cartErro'), 'Para criar a conta, informe um e-mail válido.'); $('fEmail').focus(); return; }
+    if (criar && $('fSenha').value.length < 6) { erro($('cartErro'), 'A senha da conta precisa ter pelo menos 6 caracteres.'); $('fSenha').focus(); return; }
     const fd = new FormData($('paneDados'));
+    if (!criar) { fd.delete('senha'); fd.delete('criar_conta'); } else fd.set('lembrar', '1');
     fd.set('csrf', D.csrf);
     fd.set('itens', JSON.stringify(cart.map(i => ({id: i.pid, nome: i.nome, qtd: i.qtd, obs: i.obs}))));
     cart.forEach((i, n) => { if (i.file) fd.append('arte_' + n, i.file, i.file.name); });
@@ -254,12 +306,15 @@
       $('okAcompanhar').href = 'acompanhar.php?n=' + j.numero;
       const z = $('okZap'); z.hidden = !j.whats; if (j.whats) z.href = j.whats;
       try { const lista = JSON.parse(localStorage.getItem('rainha_pedidos') || '[]').filter(x => x.n !== j.numero); lista.unshift({n: j.numero, t: tel}); localStorage.setItem('rainha_pedidos', JSON.stringify(lista.slice(0, 5))); } catch (e) {}
+      $('okConta').hidden = !j.conta;
+      if (j.conta) { conta = j.conta; atualizarConta(); }
       cart = []; enviado = true; renderCart(); passo('ok'); mostrarPix(j, tel);
     } catch (e) { erro($('cartErro'), e.message); }
     finally { enviando = false; btn.disabled = false; btn.querySelector('span').textContent = txt; }
   };
-  $('mCarrinho').addEventListener('hidden.bs.modal', () => { if (!$('paneOk').hidden) { pararVigia(); passo('itens'); $('paneDados').reset(); resetPix(); montarPagamento(); enviado = false; } });
+  $('mCarrinho').addEventListener('hidden.bs.modal', () => { if (!$('paneOk').hidden) { pararVigia(); passo('itens'); $('paneDados').reset(); resetPix(); $('okConta').hidden = true; if ($('grpSenha')) $('grpSenha').hidden = true; atualizarConta(); montarPagamento(); enviado = false; } });
 
+  atualizarConta();
   window.addEventListener('beforeunload', e => { if (cart.length && !enviado) { e.preventDefault(); e.returnValue = ''; } });
   renderCart();
 })();

@@ -9,7 +9,7 @@ const MSG_PADRAO = [
     'saiu'        => ['Saiu para entrega', "Olá, {nome}! Seu pedido nº {pedido} saiu para entrega e chegará em breve. Fique de olho! {loja}\n{acompanhar}"],
     'entrega'     => ['Lembrete de entrega', "Olá, {nome}! Passando para lembrar que a entrega do seu pedido nº {pedido} está prevista para {entrega}. Qualquer dúvida é só chamar!"],
     'agradecimento' => ['Agradecimento (pedido entregue)', "Olá, {nome}! Seu pedido nº {pedido} foi entregue. Muito obrigada pela preferência, foi um prazer fazer algo especial para você! 💖 Se puder, me conte o que achou e mande uma foto. Qualquer coisa é só chamar! {loja}"],
-    'cobranca'    => ['Cobrança de saldo', "Olá, {nome}! Tudo bem? Passando para lembrar do saldo de {saldo} do pedido nº {pedido}.\nPix: {pix}\nObrigada! {loja}"],
+    'cobranca'    => ['Cobrança de saldo', "Olá, {nome}! Tudo bem? Passando para lembrar do saldo de {saldo} do pedido nº {pedido}.\nPix: {pix}\n{acompanhar}\nObrigada! {loja}"],
     'aniversario' => ['Parabéns de aniversário', "Parabéns, {nome}! 🎉 A {loja} deseja um dia lindo e cheio de alegria!"],
 ];
 

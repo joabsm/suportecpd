@@ -86,3 +86,10 @@ body.loja{min-height:100vh;display:flex;flex-direction:column}
 .lj-pix{background:#fff;border:2px solid var(--pri);border-radius:14px;padding:14px}
 .lj-pix-qr{width:100%;max-width:240px;height:auto;background:#fff;padding:8px;border:1px solid var(--bd);border-radius:12px}
 .lj-pix input[readonly],.lj-pix-cod{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;min-width:0}
+
+/* v1.0.9: selos Pix / Mercado Pago, caixa da conta do cliente */
+.lj-selos{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:.78rem;color:#6b5b62}
+.lj-selos span{display:inline-flex;align-items:center;gap:6px}
+.lj-selos img,.lj-selo-mp img,.lj-logo-pix{display:block;flex:0 0 auto}
+.lj-selo-mp{font-size:.74rem;color:#6b5b62}
+.lj-contabox{background:#fff;border:1px dashed var(--pri);border-radius:12px;padding:10px 12px;font-size:.9rem}
