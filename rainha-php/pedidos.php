@@ -8,6 +8,7 @@ require_once __DIR__ . '/includes/loja.php';
 require_once __DIR__ . '/includes/webpush.php';
 require_once __DIR__ . '/includes/mercadopago.php';
 require_once __DIR__ . '/includes/contas.php';
+require_once __DIR__ . '/includes/cancelamento.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -116,6 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st = $pdo->prepare('SELECT status, valor FROM pedidos WHERE id=?'); $st->execute([$id]);
             $stRow = $st->fetch();
             if (($stRow['status'] ?? '') === 'Entregue') { flash('Pedido entregue não pode ser editado. Volte o status para alterar.', 'danger'); go('pedidos.php'); }
+            if (($stRow['status'] ?? '') === 'Cancelado') { flash('Pedido cancelado não pode ser editado. Reabra o pedido para alterar.', 'danger'); go('pedidos.php'); }
             $valorAntes = $stRow ? (float)$stRow['valor'] : null;
         }
         $itens = pedido_itens_post($pdo);              // produtos do pedido (opcional)
@@ -184,11 +186,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($atual && $arteStatus === 'Enviada' && ($novaArte || $antesSt !== 'Enviada') && $pedidoId)
             push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': sua arte está pronta!', 'Toque para ver e aprovar a arte do seu pedido.');
     } elseif ($a === 'pagar') {
-        $o = $pdo->prepare('SELECT valor FROM pedidos WHERE id=?'); $o->execute([$id]);
+        $o = $pdo->prepare('SELECT valor, status FROM pedidos WHERE id=?'); $o->execute([$id]);
         $o = $o->fetch();
         $v = (float)post('valor');
         $saldo = $o ? round($o['valor'] - pago_do_pedido($pdo, $id), 2) : 0;
-        if (!$o || $v <= 0) flash('Informe um valor válido.', 'danger');
+        if ($o && $o['status'] === 'Cancelado') flash('Este pedido está cancelado. Reabra o pedido para registrar pagamento.', 'danger');
+        elseif (!$o || $v <= 0) flash('Informe um valor válido.', 'danger');
         elseif (round($v * 100) > round($saldo * 100)) flash('O valor é maior que o saldo a receber (' . brl($saldo) . ').', 'danger');
         else {
             $forma = in_array(post('forma'), FORMAS, true) ? post('forma') : 'Pix';
@@ -203,6 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $s = $pdo->prepare('SELECT * FROM pedidos WHERE id=? FOR UPDATE');
             $s->execute([$id]);
             if (!($o = $s->fetch())) throw new RuntimeException('Pedido não encontrado.');
+            if ($o['status'] === 'Cancelado') throw new RuntimeException('Este pedido está cancelado. Use “Reabrir pedido” para mudar o status.');
             $msg = 'Status atualizado.'; $mudou = false;
             if ($o['status'] !== $novo) {
                 $mudou = true;
@@ -227,18 +231,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($a === 'excluir_pagamento') {
         $pdo->prepare('DELETE FROM pedido_pagamentos WHERE id=?')->execute([$id]);
         flash('Pagamento excluído.');
+    } elseif ($a === 'cancelar') {
+        $pgAntes = pedido_pago_ativo($pdo, $id);
+        if ($pgAntes > 0 && !in_array(post('devolvido'), ['0', '1'], true)) { flash('Diga se o dinheiro já pago foi devolvido à cliente.', 'danger'); go('pedidos.php'); }
+        $dev = post('devolvido') === '1';
+        $r = pedido_cancelar($pdo, $id, 'Rainha', post('motivo'), $dev);
+        flash($r['ok'] ? 'Pedido nº ' . $id . ' cancelado. Ele ficou no Fluxo de caixa só como controle (não soma).' . ($pgAntes > 0 ? ($dev ? ' Os ' . brl($pgAntes) . ' pagos saíram das somas do caixa (devolvidos).' : ' Os ' . brl($pgAntes) . ' pagos continuam como entrada no caixa.') : '') : $r['msg'], $r['ok'] ? 'success' : 'danger');
+        if ($r['ok']) push_avisar($pdo, $id, 'Pedido nº ' . $id . ': cancelado', 'Seu pedido foi cancelado.' . ($pgAntes > 0 ? ($dev ? ' O valor pago foi devolvido.' : ' A loja combina com você o valor já pago.') : ''));
+    } elseif ($a === 'recusar_cancel') {
+        if (pedido_recusar_cancelamento($pdo, $id, post('resposta'))) {
+            $rp = $pdo->prepare('SELECT cancel_resposta FROM pedidos WHERE id=?'); $rp->execute([$id]);
+            flash('Pedido de cancelamento recusado. A cliente vê a sua resposta em “Acompanhar pedido”.');
+            push_avisar($pdo, $id, 'Pedido nº ' . $id . ': cancelamento não aceito', (string)$rp->fetchColumn());
+        } else flash('Este pedido não tem pedido de cancelamento aberto.', 'danger');
+    } elseif ($a === 'reabrir') {
+        $r = pedido_reabrir($pdo, $id);
+        flash($r['msg'], $r['ok'] ? 'success' : 'danger');
     } elseif ($a === 'excluir') {
-        $q = $pdo->prepare('SELECT arte_arquivo FROM pedidos WHERE id=?'); $q->execute([$id]);
-        arte_apagar($q->fetchColumn() ?: null);
+        $q = $pdo->prepare('SELECT arte_arquivo, status FROM pedidos WHERE id=?'); $q->execute([$id]);
+        $rowEx = $q->fetch() ?: ['arte_arquivo' => null, 'status' => ''];
+        baixa_registrar_exclusao($pdo, $id);   // pedido que não foi entregue fica no Fluxo de caixa só como controle
+        arte_apagar($rowEx['arte_arquivo'] ?: null);
         try { $qa = $pdo->prepare('SELECT arquivo FROM pedido_artes WHERE pedido_id=?'); $qa->execute([$id]); foreach ($qa->fetchAll(PDO::FETCH_COLUMN) as $fa) arte_apagar($fa); } catch (Throwable) {}
         $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
-        flash('Pedido excluído.');
+        flash($rowEx['status'] === 'Entregue' ? 'Pedido excluído.' : 'Pedido excluído. Ele ficou no Fluxo de caixa só como controle (não soma).');
     }
     go('pedidos.php');
 }
 $pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, COALESCE(c.telefone, p.telefone_contato) AS telefone,
     COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
     FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
+$devolvidos = [];   // valor já devolvido às clientes (pedidos cancelados)
+try { foreach ($pdo->query('SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos WHERE estornado = 1 GROUP BY pedido_id') as $dv) $devolvidos[$dv['pedido_id']] = (float)$dv['t']; } catch (Throwable) {}
+$cancelPend = array_values(array_filter($pedidos, 'pedido_cancel_pendente'));
+$cancelados = array_values(array_filter($pedidos, fn($o) => $o['status'] === 'Cancelado'));
+usort($cancelados, fn($a, $b) => strcmp((string)$b['cancelado_em'], (string)$a['cancelado_em']));
 $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
 foreach ($produtos as &$pr) { $pr['foto'] = $pr['foto'] ? substr($pr['foto'], 0, 8) : null; $pr['id'] = (int)$pr['id']; } unset($pr);
 $clientes = $pdo->query('SELECT id, nome, telefone, foto FROM clientes ORDER BY nome')->fetchAll();
@@ -290,6 +317,13 @@ page_start('Pedidos', 'pedidos');
   <div class="d-flex gap-2"><a class="btn btn-success btn-sm" href="<?= e($aviso['link']) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Avisar no WhatsApp</a><button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="alert">Agora não</button></div>
 </div>
 <?php endif; ?>
+<?php if ($cancelPend): ?>
+<div class="alert alert-danger" role="alert" id="avisoCancel">
+  <b><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> <?= count($cancelPend) === 1 ? 'Uma cliente pediu para cancelar o pedido' : count($cancelPend) . ' clientes pediram para cancelar pedidos' ?>:</b>
+  <?php foreach ($cancelPend as $k => $cp): ?><a class="alert-link" href="#ped-<?= (int)$cp['id'] ?>">#<?= (int)$cp['id'] ?> <?= e($cp['cliente_nome']) ?></a><?= $k < count($cancelPend) - 1 ? ' · ' : '' ?><?php endforeach; ?>
+  <div class="small">Abra o pedido e escolha <b>Aceitar e cancelar</b> ou <b>Recusar</b>. Se já houve pagamento, você decide se o dinheiro foi devolvido.</div>
+</div>
+<?php endif; ?>
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
   <h1 class="mb-0">Pedidos</h1>
   <div class="d-flex flex-wrap gap-2">
@@ -303,7 +337,7 @@ page_start('Pedidos', 'pedidos');
   <div class="col-body">
   <?php foreach ($col as $o):
       $saldo = round($o['valor'] - $o['pago'], 2); ?>
-    <article class="cardx">
+    <article class="cardx" id="ped-<?= (int)$o['id'] ?>">
       <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small><?php if (($o['origem'] ?? '') === 'Site'): ?> <span class="badge text-bg-warning" title="Pedido feito pelo cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> <span class="badge text-bg-info" title="Entregar no endereço do cliente"><i class="bi bi-truck" aria-hidden="true"></i> Delivery</span><?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> <span class="badge text-bg-secondary" title="O cliente vem buscar na loja"><i class="bi bi-bag-check" aria-hidden="true"></i> Retirada</span><?php endif; ?>
       <?php $its = $itensPorPedido[$o['id']] ?? []; if ($its): ?><div class="d-flex flex-wrap gap-1 mb-1">
         <?php foreach ($its as $i): ?><span class="badge text-bg-light text-wrap text-start"<?= $i['produto_id'] ? ' title="Sai do estoque quando o pedido for entregue"' : '' ?>><?= $i['produto_id'] ? '<i class="bi bi-box-seam" aria-hidden="true"></i> ' : '' ?><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><?php endforeach; ?></div><?php endif; ?>
@@ -316,6 +350,15 @@ page_start('Pedidos', 'pedidos');
           <?php endforeach; ?>
           </div></div>
       <?php endif; ?>
+      <?php if (pedido_cancel_pendente($o)): ?>
+        <div class="alert alert-danger py-2 px-2 small my-2" role="alert"><b><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> Cliente pediu o cancelamento</b> · <?= e(date('d/m H:i', strtotime((string)$o['cancel_pedido_em']))) ?>
+          <?php if ((string)$o['cancel_motivo'] !== ''): ?><div>Motivo: <?= e($o['cancel_motivo']) ?></div><?php endif; ?>
+          <?php if ($o['pago'] > 0): ?><div>Já pago: <b><?= brl($o['pago']) ?></b> (você decide se devolve)</div><?php endif; ?>
+          <div class="d-flex flex-wrap gap-2 mt-2">
+            <button type="button" class="btn btn-danger btn-sm" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => $o['cancel_motivo'] ?? '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>">Aceitar e cancelar</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#mRecusa" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome']]) ?>">Recusar</button>
+          </div></div>
+      <?php elseif ((string)($o['cancel_resposta'] ?? '') !== ''): ?><div class="small text-secondary my-1"><i class="bi bi-chat-left-text" aria-hidden="true"></i> Pedido de cancelamento recusado: <?= e($o['cancel_resposta']) ?></div><?php endif; ?>
       <?php if (($o['origem'] ?? '') === 'Site' && $o['status'] === 'Novo'): ?><div class="small text-secondary mb-1"><i class="bi bi-info-circle" aria-hidden="true"></i> Confirme os detalhes e o valor com o cliente e depois mude o status.</div><?php endif; ?>
       <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
         <div class="d-flex align-items-center flex-wrap gap-2 my-2">
@@ -355,6 +398,7 @@ page_start('Pedidos', 'pedidos');
           <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$']) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if (pedido_cancelavel($o) && !pedido_cancel_pendente($o)): ?><button class="btn btn-icon" aria-label="Cancelar pedido de <?= e($o['cliente_nome']) ?>" title="Cancelar pedido" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>"><i class="bi bi-x-circle" aria-hidden="true"></i></button><?php endif; ?>
           <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
         </span>
       </div>
@@ -365,6 +409,39 @@ page_start('Pedidos', 'pedidos');
 <?php endforeach; ?>
 </div>
 
+<?php if ($cancelados): ?>
+<details class="cardx mt-3" id="cancelados"<?= isset($_GET['cancelados']) ? ' open' : '' ?>>
+  <summary class="fw-bold"><i class="bi bi-x-circle" aria-hidden="true"></i> Pedidos cancelados <span class="badge text-bg-light"><?= count($cancelados) ?></span></summary>
+  <p class="small text-secondary mt-2 mb-2">Cancelados ficam registrados no <a href="fluxo.php">Fluxo de caixa</a> só como controle: o valor deles não entra nas somas.</p>
+  <ul class="list-unstyled mb-0">
+  <?php foreach (array_slice($cancelados, 0, 40) as $c): $dvl = $devolvidos[$c['id']] ?? 0; ?>
+    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-bottom">
+      <div><b><?= e($c['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$c['id'] ?></small> · <?= brl($c['valor']) ?>
+        <div class="small text-secondary">Cancelado <?= $c['cancelado_em'] ? e(date('d/m/Y H:i', strtotime((string)$c['cancelado_em']))) : '' ?> por <?= e($c['cancelado_por'] === 'Cliente' ? 'a cliente' : 'você') ?><?= (string)$c['cancel_motivo'] !== '' ? ' · motivo: ' . e($c['cancel_motivo']) : '' ?>
+          <?php if ($c['pago'] > 0): ?> · pago <?= brl($c['pago']) ?> (<?= $dvl > 0 ? 'devolvido' : 'mantido como entrada' ?>)<?php endif; ?></div></div>
+      <form method="post" onsubmit="return confirm('Reabrir este pedido como Novo? Os pagamentos dele voltam a contar no caixa.')"><?= csrf_field() ?><input type="hidden" name="acao" value="reabrir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reabrir pedido</button></form>
+    </li>
+  <?php endforeach; ?>
+  </ul>
+</details>
+<?php endif; ?>
+
+<?php modal_head('mCancel', 'Cancelar pedido', 'Cancelar pedido', 'cancelar'); ?>
+  <p class="mb-2" id="cInfo"></p>
+  <div class="mb-3"><label class="form-label" for="cMotivo">Motivo <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="cMotivo" name="motivo" rows="2" maxlength="300"></textarea></div>
+  <fieldset class="mb-1" id="cDev" hidden>
+    <legend class="form-label fs-6">O pedido já tem pagamento. E o dinheiro? <span class="text-danger" aria-hidden="true">*</span></legend>
+    <label class="d-flex gap-2 align-items-start mb-2"><input class="form-check-input mt-1" type="radio" name="devolvido" value="1"><span><b>Já devolvi à cliente</b><small class="d-block text-secondary">O valor pago sai das somas do caixa e fica só como controle.</small></span></label>
+    <label class="d-flex gap-2 align-items-start"><input class="form-check-input mt-1" type="radio" name="devolvido" value="0"><span><b>Vou ficar com o valor (ou devolvo depois)</b><small class="d-block text-secondary">O valor pago continua como entrada no caixa.</small></span></label>
+  </fieldset>
+<?php modal_foot('Cancelar o pedido'); ?>
+<div class="modal fade" id="mRecusa" tabindex="-1" aria-labelledby="mRecusaT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+  <form method="post" class="modal-content"><?= csrf_field() ?><input type="hidden" name="acao" value="recusar_cancel"><input type="hidden" name="id" value="">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="mRecusaT">Recusar o cancelamento</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body"><p class="small text-secondary">O pedido continua normal. A cliente vê a sua resposta em “Acompanhar pedido”.</p>
+      <label class="form-label" for="rResp">Sua resposta para a cliente</label><textarea class="form-control" id="rResp" name="resposta" rows="3" maxlength="300" placeholder="Ex.: A arte já foi impressa, por isso não consigo cancelar. Vamos conversar pelo WhatsApp?"></textarea></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button class="btn btn-primary">Recusar o cancelamento</button></div>
+  </form></div></div>
 <?php modal_head('mPed', 'Novo pedido', 'Editar pedido'); ?>
   <div class="mb-3"><label class="form-label" id="oCliLb">Cliente</label>
     <input type="hidden" id="oCli" name="cliente_nome">
@@ -524,6 +601,12 @@ document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   const idArte = (ev.relatedTarget.dataset.src.match(/[?&]id=(\d+)/) || [])[1] || '';
   document.getElementById('arteEstudio').href = 'mockup.php?pedido=' + idArte;
   document.getElementById('arteEstudio').hidden = !idArte;   // artes enviadas pelo cliente na loja não têm estúdio 3D direto
+});
+document.getElementById('mCancel').addEventListener('show.bs.modal', ev => {   // pedido pago: pergunta se o dinheiro foi devolvido
+  const d = JSON.parse(ev.relatedTarget.dataset.json), pago = +d.pago || 0, grp = document.getElementById('cDev');
+  document.getElementById('cInfo').innerHTML = 'Cancelar o pedido <b>#' + d.id + '</b> de <b></b>?' + (pago > 0 ? ' Já foram pagos <b>' + fmt(pago) + '</b>.' : '');
+  document.getElementById('cInfo').querySelectorAll('b')[1].textContent = d.cliente;
+  grp.hidden = pago <= 0; grp.querySelectorAll('input').forEach(i => { i.required = pago > 0; i.checked = false; });
 });
 document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   const d = JSON.parse(ev.relatedTarget.dataset.json), box = document.getElementById('pagsLista');

@@ -168,11 +168,14 @@ $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'contas' => $contasOn,
     'credito' => $p['foto'] ? (string)($p['foto_credito'] ?? '') : '',
 ], $produtos)];
 $zapLoja = loja_whatsapp($pdo);
+try { $infoLoja = loja_info($pdo); } catch (Throwable) { $infoLoja = ['endereco' => '', 'horario' => '', 'instagram' => '', 'prazo' => '']; }
+$cats = [];   // categorias dos produtos publicados (para os filtros da vitrine)
+foreach ($produtos as $p) { $cn = trim((string)($p['categoria'] ?? '')); if ($cn !== '') $cats[loja_slug($cn)] = $cn; }
 
 loja_pagina_inicio($loja . ' · Faça seu pedido personalizado');
 loja_cabecalho($ativa ? 'loja' : '');
 ?>
-<main class="container lj-main">
+<main class="lj-main">
 <?php if (!$ativa): ?>
   <section class="cardx text-center mx-auto my-5 p-4" style="max-width:520px">
     <i class="bi bi-shop fs-1" style="color:var(--pri)" aria-hidden="true"></i>
@@ -183,61 +186,73 @@ loja_cabecalho($ativa ? 'loja' : '');
   </section>
 <?php else: ?>
   <section class="lj-hero">
-    <p class="lj-script mb-1">Sonhe, personalize, eternize!</p>
-    <h1 class="fs-3 fw-bold mb-3">Faça seu pedido personalizado</h1>
+    <span class="lj-hero-selo">✨ Sonhe, personalize, eternize!</span>
+    <h1>Faça seu pedido <em>personalizado</em></h1>
+    <p>Escolha o produto, conte como quer a personalização (ou envie a sua arte) e acompanhe tudo pelo celular.</p>
     <ol class="lj-passos">
       <li><span>1</span> Escolha o produto</li>
-      <li><span>2</span> Conte como quer ou envie sua arte</li>
-      <li><span>3</span> Informe seus dados e finalize</li>
+      <li><span>2</span> Personalize do seu jeito</li>
+      <li><span>3</span> Finalize e acompanhe</li>
     </ol>
+    <div class="lj-confianca">
+      <?php if ($cfgPixP['pronto']): ?><span>✔ Pagamento por Pix com confirmação automática</span><?php endif; ?>
+      <?php if ($infoLoja['prazo'] !== ''): ?><span>✔ <?= e($infoLoja['prazo']) ?></span><?php endif; ?>
+      <span>✔ <?= $cfgE['retirada'] && $cfgE['delivery'] ? 'Retirada na loja ou delivery' : ($cfgE['delivery'] ? 'Entrega por delivery' : 'Retirada na loja') ?></span>
+    </div>
   </section>
 
-  <section aria-labelledby="hProd">
-    <h2 class="fs-5 fw-bold mb-3" id="hProd">Escolha um produto</h2>
-    <div class="row g-3" id="vitrine">
-      <?php foreach ($produtos as $i => $p): $pl = preco_loja($p); ?>
-        <div class="col-6 col-md-4 col-lg-3">
-          <article class="lj-card h-100">
-            <button type="button" class="lj-foto" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>">
-              <?php if ($p['foto']): ?><img src="loja_foto.php?p=<?= (int)$p['id'] ?>&amp;g=1&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="<?= e($p['nome']) ?>" loading="<?= $i < 4 ? 'eager' : 'lazy' ?>" decoding="async" width="320" height="320">
-              <?php else: ?><span class="lj-sem-foto"><i class="bi bi-gift" aria-hidden="true"></i></span><?php endif; ?>
-              <?php if ($pl['de']): ?><span class="lj-oferta">-<?= (int)round(100 - $pl['preco'] / $pl['de'] * 100) ?>%</span><?php endif; ?>
-            </button>
-            <div class="lj-corpo">
-              <h3 class="lj-nome"><button type="button" class="lj-nome-btn" data-detalhe="<?= (int)$p['id'] ?>"><?= e($p['nome']) ?></button></h3>
-              <?php if ($p['descricao']): ?><p class="lj-desc"><?= e($p['descricao']) ?></p><?php endif; ?>
-              <div class="lj-preco"><?php if ($pl['de']): ?><s class="lj-de"><?= brl($pl['de']) ?></s> <?= brl($pl['preco']) ?><?php else: ?><?= $pl['preco'] > 0 ? brl($pl['preco']) : 'Sob consulta' ?><?php endif; ?></div>
-              <div class="d-flex gap-2 mt-auto">
-                <button type="button" class="btn btn-outline-primary btn-sm lj-b-det" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>"><i class="bi bi-eye" aria-hidden="true"></i><span> Detalhes</span></button>
-                <button type="button" class="btn btn-primary btn-sm flex-grow-1" data-produto="<?= (int)$p['id'] ?>" aria-label="Escolher <?= e($p['nome']) ?>"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher</button>
-              </div>
-            </div>
-          </article>
-        </div>
-      <?php endforeach; ?>
-      <div class="col-6 col-md-4 col-lg-3">
-        <article class="lj-card lj-livre h-100">
-          <button type="button" class="lj-foto" data-produto="0" aria-label="Pedir algo sob medida"><span class="lj-sem-foto"><i class="bi bi-stars" aria-hidden="true"></i></span></button>
+  <section class="lj-secao" aria-labelledby="hProd">
+    <div class="lj-secao-cab"><h2 id="hProd">Escolha um produto</h2><span class="lj-contagem" id="contagem" role="status" aria-live="polite"></span></div>
+    <?php if ($cats): ?>
+    <div class="lj-chips" id="chips" role="group" aria-label="Filtrar por categoria">
+      <button class="lj-chip ativo" type="button" data-cat="todos">Todos</button>
+      <?php foreach ($cats as $cslug => $cnome): ?><button class="lj-chip" type="button" data-cat="<?= e($cslug) ?>"><?= e($cnome) ?></button><?php endforeach; ?>
+      <button class="lj-chip" type="button" data-cat="sob-medida">Algo sob medida</button>
+    </div>
+    <?php endif; ?>
+    <div class="lj-grade" id="vitrine">
+      <?php foreach ($produtos as $i => $p): $pl = preco_loja($p); $cn = trim((string)($p['categoria'] ?? '')); ?>
+        <article class="lj-card" data-nome="<?= e(mb_strtolower($p['nome'] . ' ' . $p['descricao'] . ' ' . $cn)) ?>" data-cat="<?= e($cn !== '' ? loja_slug($cn) : 'outros') ?>">
+          <button type="button" class="lj-foto" data-detalhe="<?= (int)$p['id'] ?>" aria-label="Ver detalhes de <?= e($p['nome']) ?>">
+            <?php if ($p['foto']): ?><img src="loja_foto.php?p=<?= (int)$p['id'] ?>&amp;g=1&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="<?= e($p['nome']) ?>" loading="<?= $i < 4 ? 'eager' : 'lazy' ?>" decoding="async" width="320" height="320">
+            <?php else: ?><span class="lj-sem-foto"><i class="bi bi-gift" aria-hidden="true"></i></span><?php endif; ?>
+            <?php if ($pl['de']): ?><span class="lj-oferta">-<?= (int)round(100 - $pl['preco'] / $pl['de'] * 100) ?>%</span><?php endif; ?>
+          </button>
           <div class="lj-corpo">
-            <h3 class="lj-nome">Algo sob medida</h3>
-            <p class="lj-desc">Não achou o que queria? Conte a sua ideia e nós preparamos um orçamento.</p>
-            <div class="lj-preco">Valor a combinar</div>
-            <button type="button" class="btn btn-outline-primary btn-sm w-100 mt-auto" data-produto="0"><i class="bi bi-chat-heart" aria-hidden="true"></i> Descrever meu pedido</button>
+            <h3 class="lj-nome"><button type="button" class="lj-nome-btn" data-detalhe="<?= (int)$p['id'] ?>"><?= e($p['nome']) ?></button></h3>
+            <?php if ($p['descricao']): ?><p class="lj-desc"><?= e($p['descricao']) ?></p><?php endif; ?>
+            <div class="lj-mini-chips"><?php if ($cn !== ''): ?><span class="lj-mini-chip"><?= e($cn) ?></span><?php endif; ?><span class="lj-mini-chip">Personalizado</span><?php if ($pl['de']): ?><span class="lj-mini-chip">Promoção</span><?php endif; ?></div>
+            <div class="lj-preco"><?php if ($pl['preco'] > 0): ?><small>valor da unidade</small><?php if ($pl['de']): ?><s class="lj-de"><?= brl($pl['de']) ?></s><?php endif; ?><?= brl($pl['preco']) ?><?php else: ?>Sob consulta<?php endif; ?></div>
+            <button type="button" class="btn btn-primary" data-produto="<?= (int)$p['id'] ?>" aria-label="Personalizar <?= e($p['nome']) ?>"><i class="bi bi-brush" aria-hidden="true"></i> Personalizar</button>
           </div>
         </article>
-      </div>
+      <?php endforeach; ?>
+      <article class="lj-card lj-livre" data-nome="algo sob medida orçamento ideia" data-cat="sob-medida" data-livre>
+        <button type="button" class="lj-foto" data-produto="0" aria-label="Pedir algo sob medida"><span class="lj-sem-foto"><i class="bi bi-stars" aria-hidden="true"></i></span><span class="lj-selo dourado">Sob medida</span></button>
+        <div class="lj-corpo">
+          <h3 class="lj-nome">Algo sob medida</h3>
+          <p class="lj-desc">Não achou o que queria? Conte a sua ideia e nós preparamos um orçamento.</p>
+          <div class="lj-preco"><small>valor</small>a combinar</div>
+          <button type="button" class="btn btn-outline-primary" data-produto="0"><i class="bi bi-chat-heart" aria-hidden="true"></i> Descrever meu pedido</button>
+        </div>
+      </article>
     </div>
+    <div class="lj-vazio" id="semResultado" hidden><div class="icone">🔍</div><h3>Nenhum produto encontrado</h3><p class="mb-3">Tente outra palavra, ou conte a sua ideia em “Algo sob medida”.</p><button type="button" class="btn btn-primary" data-produto="0">Descrever meu pedido</button></div>
     <?php if (!$produtos): ?><p class="text-secondary mt-3">Ainda não há produtos publicados. Você pode descrever o que deseja em “Algo sob medida”.</p><?php endif; ?>
   </section>
 
-  <footer class="lj-rodape">
-    <p class="mb-1"><?= $cfgPixP['pronto'] ? 'Você pode pagar na hora com Pix ou combinar o pagamento depois. Itens “a combinar” têm o valor confirmado pela ' . e($loja) . '.' : 'Os valores são confirmados pela ' . e($loja) . ' depois do pedido. Você não paga nada agora.' ?></p>
-    <?php if ($zapLoja !== ''): ?><a href="<?= e(wa_link($zapLoja, 'Olá! Tenho uma dúvida sobre os produtos.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Dúvidas? Fale pelo WhatsApp</a><?php endif; ?>
-  </footer>
+  <section class="lj-secao" aria-labelledby="hDuvida">
+    <div class="lj-secao-cab"><h2 id="hDuvida">Antes de pedir, tire a dúvida</h2></div>
+    <div class="lj-como">
+      <div class="lj-como-card"><div class="icone" aria-hidden="true">💳</div><h3>Como pago?</h3><p><?= $cfgPixP['pronto'] ? 'Você pode pagar na hora com Pix (a confirmação é automática) ou combinar o pagamento depois com a loja.' : 'Você não paga nada agora. Depois do pedido, a loja confirma o valor e combina o pagamento com você.' ?></p></div>
+      <div class="lj-como-card"><div class="icone" aria-hidden="true">⏱️</div><h3>Qual o prazo?</h3><p><?= $infoLoja['prazo'] !== '' ? e($infoLoja['prazo']) . '. ' : '' ?>Informamos a previsão de entrega ao confirmar o seu pedido, e você acompanha cada etapa pelo site.</p></div>
+      <div class="lj-como-card"><div class="icone" aria-hidden="true">🚚</div><h3>Como recebo?</h3><p><?= $cfgE['retirada'] && $cfgE['delivery'] ? 'Você escolhe: retirar na loja ou receber por delivery' . ($cfgE['frete'] > 0 ? ' (frete ' . brl($cfgE['frete']) . ($cfgE['gratis'] > 0 ? ', grátis a partir de ' . brl($cfgE['gratis']) : '') . ')' : ' (sem custo de frete)') . '.' : ($cfgE['delivery'] ? 'Entregamos no seu endereço' . ($cfgE['frete'] > 0 ? ' (frete ' . brl($cfgE['frete']) . ')' : ' (sem custo de frete)') . '.' : 'Você retira o pedido na loja, sem custo de entrega.') ?></p></div>
+    </div>
+  </section>
 
   <!-- Detalhes do produto (ao clicar na foto ou no nome) -->
-  <div class="modal fade" id="mDet" tabindex="-1" aria-labelledby="dtNome" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
+  <div class="modal fade lj-sheet" id="mDet" tabindex="-1" aria-labelledby="dtNome" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
       <div class="modal-content">
         <div class="modal-header"><h2 class="modal-title fs-5 text-truncate" id="dtTitulo">Detalhes do produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
         <div class="modal-body">
@@ -262,48 +277,56 @@ loja_cabecalho($ativa ? 'loja' : '');
   </div>
 
   <!-- Escolher / personalizar um item -->
-  <div class="modal fade" id="mItem" tabindex="-1" aria-labelledby="itTitulo" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+  <div class="modal fade lj-sheet" id="mItem" tabindex="-1" aria-labelledby="itTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header"><h2 class="modal-title fs-5" id="itTitulo">Produto</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
         <div class="modal-body">
           <div class="d-flex gap-3 mb-3 align-items-center" id="itResumo">
             <div class="lj-mini" id="itFoto"></div>
-            <div class="min-w-0"><div class="fw-bold" id="itNome"></div><div class="small text-secondary" id="itDesc"></div><div class="fw-bold" style="color:var(--gold)" id="itPreco"></div></div>
+            <div class="min-w-0"><div class="fw-bold" id="itNome" style="font-family:Nunito,sans-serif;color:var(--marinho);font-size:1.1rem"></div><div class="small text-secondary" id="itDesc"></div><div class="fw-bold" style="color:#9a7b12" id="itPreco"></div></div>
           </div>
           <div class="mb-3" id="itLivreBox" hidden>
             <label class="form-label" for="itLivre">Qual produto você quer? <span class="text-danger" aria-hidden="true">*</span></label>
             <input class="form-control" id="itLivre" maxlength="120" placeholder="Ex.: caneca de porcelana, kit festa, lembrancinhas…">
           </div>
           <div class="mb-3">
-            <label class="form-label" for="itQtd">Quantidade</label>
-            <div class="input-group" style="max-width:190px">
-              <button class="btn btn-outline-secondary" type="button" id="qtdMenos" aria-label="Diminuir quantidade"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
-              <input class="form-control text-center" id="itQtd" type="number" inputmode="numeric" min="1" max="999" value="1">
-              <button class="btn btn-outline-secondary" type="button" id="qtdMais" aria-label="Aumentar quantidade"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
-            </div>
+            <label class="form-label" for="itFrase">Nome ou frase <span class="text-secondary fw-normal">(opcional)</span></label>
+            <input class="form-control" id="itFrase" maxlength="120" placeholder="Ex.: Maria, ou “Feliz aniversário!”">
           </div>
           <div class="mb-3">
-            <label class="form-label" for="itObs">Como você quer a personalização?</label>
-            <textarea class="form-control" id="itObs" rows="4" maxlength="500" placeholder="Ex.: nome “Maria”, tema unicórnio, cores rosa e dourado, frase “Feliz aniversário”…"></textarea>
-            <div class="form-text">Pode deixar em branco se for enviar a sua arte. Quanto mais detalhes, melhor.</div>
+            <label class="form-label" for="itTema">Tema ou estilo <span class="text-secondary fw-normal">(opcional)</span></label>
+            <input class="form-control" id="itTema" maxlength="80" placeholder="Ex.: unicórnio, flores, futebol, formatura…">
           </div>
-          <div class="mb-1">
+          <div class="mb-3">
+            <div class="form-label" id="itCorLbl">Cor principal <span class="text-secondary fw-normal">(opcional)</span></div>
+            <div class="lj-cores" role="group" aria-labelledby="itCorLbl" id="itCores"></div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="itObs">Mais detalhes <span class="text-secondary fw-normal">(opcional)</span></label>
+            <textarea class="form-control" id="itObs" rows="3" maxlength="220" placeholder="Qualquer outra coisa que a gente precise saber…"></textarea>
+          </div>
+          <div class="mb-3">
             <label class="form-label" for="itArte">Enviar minha arte <span class="text-secondary fw-normal">(opcional)</span></label>
             <input class="form-control" id="itArte" type="file" accept="image/jpeg,image/png,image/webp">
             <div class="form-text">Imagem JPG, PNG ou WEBP. Fotos grandes são reduzidas automaticamente.</div>
             <div class="lj-previa" id="itPrevia" hidden><img alt="Pré-visualização da arte enviada" id="itPreviaImg"><button type="button" class="btn btn-sm btn-outline-danger" id="itArteRemover"><i class="bi bi-x-lg" aria-hidden="true"></i> Remover arte</button></div>
           </div>
+          <div class="lj-qtd-linha">
+            <div><label class="form-label mb-1" for="itQtd">Quantidade</label>
+              <div class="lj-qtd-ctrl"><button type="button" id="qtdMenos" aria-label="Diminuir quantidade">−</button><input id="itQtd" type="number" inputmode="numeric" min="1" max="999" value="1"><button type="button" id="qtdMais" aria-label="Aumentar quantidade">+</button></div></div>
+            <div class="lj-qtd-precos"><small id="itUnit"></small><b id="itTotal"></b></div>
+          </div>
           <div class="alert alert-danger mt-3 mb-0" id="itErro" role="alert" hidden></div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="button" class="btn btn-primary" id="itAdd"><i class="bi bi-bag-plus" aria-hidden="true"></i> Adicionar ao pedido</button></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="button" class="btn btn-primary flex-grow-1" id="itAdd"><i class="bi bi-bag-plus" aria-hidden="true"></i> Adicionar ao pedido</button></div>
       </div>
     </div>
   </div>
 
   <!-- Meu pedido (carrinho) + dados para finalizar -->
   <div class="modal fade" id="mCarrinho" tabindex="-1" aria-labelledby="cartTitulo" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+    <div class="modal-dialog modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header"><h2 class="modal-title fs-5" id="cartTitulo">Meu pedido</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
         <div class="modal-body">
@@ -398,8 +421,8 @@ loja_cabecalho($ativa ? 'loja' : '');
   </div>
   <?php if ($contasOn): ?>
   <!-- Entrar / criar conta (opcional). Abre por cima da vitrine para não perder o pedido que está sendo montado -->
-  <div class="modal fade" id="mConta" tabindex="-1" aria-labelledby="contaTitulo" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+  <div class="modal fade lj-sheet" id="mConta" tabindex="-1" aria-labelledby="contaTitulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header"><h2 class="modal-title fs-5" id="contaTitulo">Minha conta</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
         <div class="modal-body">
@@ -438,10 +461,11 @@ loja_cabecalho($ativa ? 'loja' : '');
     </div>
   </div>
   <?php endif; ?>
-  <div class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" style="z-index:1090"><div id="toastAdd" class="toast align-items-center text-bg-success border-0" role="status" aria-live="polite" aria-atomic="true"><div class="d-flex"><div class="toast-body" id="toastTxt">Adicionado!</div></div></div></div>
+  <div class="lj-toast"><div id="toastAdd" class="toast align-items-center text-bg-success border-0" role="status" aria-live="polite" aria-atomic="true"><div class="d-flex"><div class="toast-body" id="toastTxt">Adicionado!</div></div></div></div>
   <script type="application/json" id="dados"><?= json_encode($dados, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 <?php endif; ?>
 </main>
+<?php loja_rodape($ativa ? 'loja' : ''); ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <?php if ($ativa): ?><script src="assets/loja.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '1') ?>"></script><?php endif; ?>
 </body>

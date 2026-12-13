@@ -148,6 +148,18 @@ function lista_migracoes(): array {
             if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'mp_order')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN mp_order VARCHAR(40) NULL');
             if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'mp_pagamento')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN mp_pagamento VARCHAR(60) NULL');
         }],
+        '2026-12-17_cancelamento_baixas' => ['Cancelamento de pedidos, baixas no fluxo de caixa (só controle), categoria de produtos', function (PDO $pdo) {
+            $tipo = (string)$pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pedidos' AND COLUMN_NAME = 'status'")->fetchColumn();
+            if (!str_contains($tipo, 'Cancelado')) $pdo->exec("ALTER TABLE pedidos MODIFY status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue','Cancelado') NOT NULL DEFAULT 'Novo'");
+            if (!mg_tem_coluna($pdo, 'pedidos', 'cancel_pedido_em')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN cancel_pedido_em DATETIME NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'cancel_motivo')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN cancel_motivo VARCHAR(300) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'cancel_resposta')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN cancel_resposta VARCHAR(300) NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'cancelado_em')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN cancelado_em DATETIME NULL');
+            if (!mg_tem_coluna($pdo, 'pedidos', 'cancelado_por')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN cancelado_por VARCHAR(10) NULL');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'estornado')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN estornado TINYINT(1) NOT NULL DEFAULT 0');
+            if (!mg_tem_tabela($pdo, 'pedido_baixas')) $pdo->exec("CREATE TABLE pedido_baixas (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, descricao VARCHAR(250) NULL, valor DECIMAL(10,2) NOT NULL DEFAULT 0, pago DECIMAL(10,2) NOT NULL DEFAULT 0, devolvido TINYINT(1) NOT NULL DEFAULT 0, motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado', quem VARCHAR(10) NULL, obs VARCHAR(300) NULL, data DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_baixa_pedido (pedido_id), KEY idx_baixa_data (data)) ENGINE=InnoDB");
+            if (!mg_tem_coluna($pdo, 'produtos', 'categoria')) $pdo->exec('ALTER TABLE produtos ADD COLUMN categoria VARCHAR(40) NULL');
+        }],
     ];
 }
 

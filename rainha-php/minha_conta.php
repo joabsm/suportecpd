@@ -78,16 +78,16 @@ $pedidos = $eu ? conta_pedidos($pdo, (int)$eu['id']) : [];
 loja_pagina_inicio('Minha conta · ' . $loja, '<meta name="robots" content="noindex">');
 loja_cabecalho('conta');
 ?>
-<main class="container lj-main" style="max-width:620px">
-  <h1 class="fs-3 fw-bold mb-1">Minha conta</h1>
-  <p class="text-secondary">A conta é <b>opcional</b>: serve só para você não precisar digitar seus dados de novo a cada compra. Quem preferir pode comprar sem login.</p>
+<main class="lj-main">
+<div class="lj-pagina">
+  <div class="lj-pagina-cab"><h1>Minha conta</h1><p>A conta é <b>opcional</b>: serve só para você não precisar digitar seus dados de novo a cada compra. Quem preferir pode comprar sem login.</p></div>
   <?php if ($msgs): ?><div class="alert alert-<?= e($msgs[1]) ?>" role="<?= $msgs[1] === 'danger' ? 'alert' : 'status' ?>"><?= e($msgs[0]) ?></div><?php endif; ?>
 
 <?php if (!$ligadas): ?>
-  <div class="cardx text-center p-4"><i class="bi bi-person-slash fs-1 text-secondary" aria-hidden="true"></i><p class="mt-2 mb-0">As contas de cliente estão desligadas no momento. Você pode comprar normalmente, sem conta.</p></div>
+  <div class="lj-cartao text-center"><i class="bi bi-person-slash fs-1 text-secondary" aria-hidden="true"></i><p class="mt-2 mb-0">As contas de cliente estão desligadas no momento. Você pode comprar normalmente, sem conta.</p></div>
 
 <?php elseif (!$eu): ?>
-  <section class="cardx">
+  <section class="lj-cartao">
     <ul class="nav nav-pills mb-3" role="tablist">
       <li class="nav-item" role="presentation"><button class="nav-link active" id="tEntrar" data-bs-toggle="pill" data-bs-target="#pEntrar" type="button" role="tab" aria-controls="pEntrar" aria-selected="true">Entrar</button></li>
       <li class="nav-item" role="presentation"><button class="nav-link" id="tCriar" data-bs-toggle="pill" data-bs-target="#pCriar" type="button" role="tab" aria-controls="pCriar" aria-selected="false">Criar conta</button></li>
@@ -120,31 +120,52 @@ loja_cabecalho('conta');
     </div>
   </section>
 
-<?php else: $pri = explode(' ', trim((string)$eu['nome']))[0]; ?>
-  <section class="cardx mb-3">
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-      <h2 class="fs-5 fw-bold mb-0"><i class="bi bi-person-check" aria-hidden="true"></i> Olá, <?= e($pri) ?>!</h2>
-      <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="sair"><button class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sair</button></form>
+<?php else: $pri = explode(' ', trim((string)$eu['nome']))[0]; $ini = mb_strtoupper(mb_substr($pri, 0, 1)); ?>
+  <section class="lj-cartao lj-saudacao" aria-label="Sua conta">
+    <div class="lj-avatar" aria-hidden="true"><?= e($ini) ?></div>
+    <div class="lj-saudacao-txt"><h2>Olá, <?= e($pri) ?>!</h2><p><?= e($eu['email']) ?> · <?= e($eu['telefone']) ?></p></div>
+    <div class="d-flex flex-wrap gap-2 ms-md-auto">
+      <a class="btn btn-primary" href="loja.php"><i class="bi bi-bag-heart" aria-hidden="true"></i> Fazer um pedido</a>
+      <?php if ($voltar !== 'minha_conta.php'): ?><a class="btn btn-outline-primary" href="<?= e($voltar) ?>"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar</a><?php endif; ?>
+      <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="sair"><button class="btn btn-outline-secondary"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> Sair</button></form>
     </div>
-    <div class="d-flex flex-wrap gap-2"><a class="btn btn-primary" href="loja.php"><i class="bi bi-bag-heart" aria-hidden="true"></i> Fazer um pedido</a><?php if ($voltar !== 'minha_conta.php'): ?><a class="btn btn-outline-primary" href="<?= e($voltar) ?>"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar</a><?php endif; ?></div>
   </section>
 
-  <section class="cardx mb-3" aria-labelledby="hPed">
-    <h2 class="fs-5 fw-bold" id="hPed"><i class="bi bi-receipt" aria-hidden="true"></i> Meus pedidos</h2>
-    <?php if (!$pedidos): ?><p class="text-secondary small mb-0">Você ainda não tem pedidos nesta conta. Os próximos pedidos feitos com a conta aparecem aqui.</p>
-    <?php else: ?><ul class="list-unstyled mb-0">
-      <?php foreach ($pedidos as $p): $saldo = round((float)$p['valor'] - (float)$p['pago'], 2); ?>
-        <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-bottom">
-          <div><b>Pedido nº <?= (int)$p['id'] ?></b> <span class="badge text-bg-<?= $p['status'] === 'Entregue' ? 'success' : 'primary' ?>"><?= e($p['status'] === 'Novo' ? 'Recebido' : $p['status']) ?></span>
-            <div class="small text-secondary"><?= dt(substr((string)$p['criado_em'], 0, 10)) ?> · <?= $p['valor'] > 0 ? brl($p['valor']) : 'valor a combinar' ?><?= $p['valor'] > 0 && $saldo > 0.009 ? ' · <b class="text-danger">falta pagar ' . brl($saldo) . '</b>' : ($p['valor'] > 0 ? ' · pago' : '') ?></div></div>
-          <a class="btn btn-outline-primary btn-sm" href="acompanhar.php?n=<?= (int)$p['id'] ?>">Acompanhar</a>
-        </li>
-      <?php endforeach; ?></ul><?php endif; ?>
+  <section class="lj-cartao" aria-labelledby="hPed">
+    <h2 id="hPed"><i class="bi bi-receipt" aria-hidden="true"></i> Meus pedidos</h2>
+    <?php if (!$pedidos): ?><p class="lj-sub mb-0">Você ainda não tem pedidos nesta conta. Os próximos pedidos feitos com a conta aparecem aqui.</p>
+    <?php else: ?>
+    <div class="lj-filtros" id="filtros" role="group" aria-label="Filtrar pedidos">
+      <button class="lj-chip ativo" type="button" data-filtro="todos">Todos</button><button class="lj-chip" type="button" data-filtro="andamento">Em andamento</button><button class="lj-chip" type="button" data-filtro="entregues">Entregues</button><button class="lj-chip" type="button" data-filtro="falta">Falta pagar</button>
+    </div>
+    <div id="listaPedidos">
+      <?php foreach ($pedidos as $p):
+          $saldo = round((float)$p['valor'] - (float)$p['pago'], 2); $canc = $p['status'] === 'Cancelado'; $passoP = LOJA_STATUS_PASSO[$p['status']] ?? 0;
+          $grupos = trim(($canc ? '' : ($p['status'] === 'Entregue' ? 'entregues' : 'andamento')) . ($p['valor'] > 0 && $saldo > 0.009 && !$canc ? ' falta' : '')); ?>
+        <article class="lj-pedido-card" data-grupos="<?= e($grupos) ?>">
+          <div class="lj-pedido-topo"><h3>Pedido nº <?= (int)$p['id'] ?></h3><span class="lj-selo-status <?= LOJA_ST_CLASSE[$p['status']] ?? 'st-recebido' ?>"><?= e($p['status'] === 'Novo' ? 'Recebido' : $p['status']) ?></span></div>
+          <p class="lj-pedido-meta"><?= dt(substr((string)$p['criado_em'], 0, 10)) ?> · <b><?= $p['valor'] > 0 ? brl($p['valor']) : 'valor a combinar' ?></b></p>
+          <?php if (!$canc): ?>
+          <div class="lj-progresso" aria-hidden="true"><?php for ($k = 0; $k < 5; $k++): ?><span class="<?= $k <= $passoP ? 'feito' : '' ?>"></span><?php endfor; ?></div>
+          <div class="lj-progresso-rotulos" aria-hidden="true"><span>Recebido</span><span>Produção</span><span>Pronto</span><span>A caminho</span><span>Entregue</span></div>
+          <?php endif; ?>
+          <div class="lj-pedido-acoes">
+            <?php if ($canc): ?><span class="lj-pago-ok" style="color:var(--suave)">Pedido cancelado</span>
+            <?php elseif ($p['valor'] > 0 && $saldo > 0.009): ?><span class="lj-falta">Falta pagar <?= brl($saldo) ?></span>
+            <?php elseif ($p['valor'] > 0): ?><span class="lj-pago-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> Pago</span><?php endif; ?>
+            <span class="espaco"></span>
+            <a class="btn btn-outline-primary btn-sm" href="acompanhar.php?n=<?= (int)$p['id'] ?>">Acompanhar</a>
+          </div>
+        </article>
+      <?php endforeach; ?>
+      <div class="lj-lista-vazia" id="filtroVazio" hidden>Nenhum pedido nesse filtro.</div>
+    </div>
+    <?php endif; ?>
   </section>
 
-  <section class="cardx mb-3" aria-labelledby="hDados">
-    <h2 class="fs-5 fw-bold" id="hDados"><i class="bi bi-person-vcard" aria-hidden="true"></i> Meus dados</h2>
-    <p class="text-secondary small">Estes dados vêm preenchidos quando você faz um pedido.</p>
+  <section class="lj-cartao" aria-labelledby="hDados">
+    <h2 id="hDados"><i class="bi bi-person-vcard" aria-hidden="true"></i> Meus dados</h2>
+    <p class="lj-sub mb-3">Estes dados vêm preenchidos quando você faz um pedido.</p>
     <form method="post" autocomplete="on">
       <?= csrf_field() ?><input type="hidden" name="acao" value="salvar">
       <div class="mb-3"><label class="form-label" for="dNome">Nome completo</label><input class="form-control" id="dNome" name="nome" value="<?= e($eu['nome']) ?>" maxlength="120" required></div>
@@ -157,25 +178,48 @@ loja_cabecalho('conta');
     </form>
   </section>
 
-  <details class="cardx mb-3"><summary class="fw-bold"><i class="bi bi-key" aria-hidden="true"></i> Alterar a senha</summary>
-    <form method="post" class="mt-3" autocomplete="off">
-      <?= csrf_field() ?><input type="hidden" name="acao" value="senha">
-      <div class="mb-3"><label class="form-label" for="sAtual">Senha atual</label><input class="form-control" id="sAtual" name="atual" type="password" autocomplete="current-password" required></div>
-      <div class="mb-3"><label class="form-label" for="sNova">Nova senha</label><input class="form-control" id="sNova" name="nova" type="password" minlength="<?= CONTA_SENHA_MIN ?>" maxlength="72" autocomplete="new-password" required></div>
-      <button class="btn btn-outline-primary">Alterar senha</button>
-    </form>
-  </details>
-  <details class="cardx mb-3"><summary class="fw-bold text-danger"><i class="bi bi-trash" aria-hidden="true"></i> Excluir minha conta</summary>
-    <form method="post" class="mt-3" autocomplete="off" onsubmit="return confirm('Excluir a sua conta? Seus dados salvos serão apagados. Os pedidos já feitos continuam com a loja.')">
+  <section class="lj-cartao" aria-label="Alterar a senha">
+    <button type="button" class="lj-recolhivel" id="btnSenha" aria-expanded="false" aria-controls="boxSenha"><i class="bi bi-key" aria-hidden="true"></i> Alterar a senha <i class="bi bi-chevron-down seta" aria-hidden="true"></i></button>
+    <div id="boxSenha" hidden>
+      <form method="post" class="mt-3" autocomplete="off">
+        <?= csrf_field() ?><input type="hidden" name="acao" value="senha">
+        <div class="mb-3"><label class="form-label" for="sAtual">Senha atual</label><input class="form-control" id="sAtual" name="atual" type="password" autocomplete="current-password" required></div>
+        <div class="mb-3"><label class="form-label" for="sNova">Nova senha</label><input class="form-control" id="sNova" name="nova" type="password" minlength="<?= CONTA_SENHA_MIN ?>" maxlength="72" autocomplete="new-password" required></div>
+        <button class="btn btn-outline-primary">Alterar senha</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="lj-cartao lj-zona-perigo" aria-labelledby="hExcluir">
+    <h2 id="hExcluir"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Excluir minha conta</h2>
+    <p class="lj-sub">Apaga seus dados salvos (nome, telefone, e-mail, endereço e senha). Os pedidos já feitos continuam registrados na loja.</p>
+    <button type="button" class="btn btn-outline-danger mt-3" id="btnExcluir" aria-expanded="false" aria-controls="boxExcluir">Excluir minha conta</button>
+    <form method="post" class="lj-confirmar-exclusao" id="boxExcluir" autocomplete="off" hidden>
       <?= csrf_field() ?><input type="hidden" name="acao" value="excluir">
-      <p class="small text-secondary">Apaga seus dados salvos (nome, telefone, e-mail, endereço e senha). Os pedidos já feitos continuam registrados na loja.</p>
-      <div class="mb-3"><label class="form-label" for="xSenha">Digite sua senha para confirmar</label><input class="form-control" id="xSenha" name="senha" type="password" autocomplete="current-password" required></div>
-      <button class="btn btn-danger">Excluir minha conta</button>
+      <b>Tem certeza?</b> Seus dados salvos serão apagados. Digite sua senha para confirmar.
+      <div class="my-3"><label class="form-label" for="xSenha">Sua senha</label><input class="form-control" id="xSenha" name="senha" type="password" autocomplete="current-password" required></div>
+      <div class="d-flex flex-wrap gap-2"><button class="btn btn-danger">Sim, excluir minha conta</button><button type="button" class="btn btn-outline-secondary" id="btnExcluirNao">Voltar</button></div>
     </form>
-  </details>
+  </section>
 <?php endif; ?>
-  <p class="text-center mt-4"><a href="loja.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar para a loja</a></p>
+  <p class="text-center"><a class="lj-voltar" href="loja.php"><i class="bi bi-arrow-left" aria-hidden="true"></i> Voltar para a loja</a></p>
+</div>
 </main>
+<?php loja_rodape('conta'); ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const alterna = (btn, box, mostrar) => { box.hidden = !mostrar; btn.setAttribute('aria-expanded', String(mostrar)); };
+  if ($('btnSenha')) $('btnSenha').onclick = () => alterna($('btnSenha'), $('boxSenha'), $('boxSenha').hidden);
+  if ($('btnExcluir')) { $('btnExcluir').onclick = () => { alterna($('btnExcluir'), $('boxExcluir'), true); $('xSenha').focus(); }; $('btnExcluirNao').onclick = () => alterna($('btnExcluir'), $('boxExcluir'), false); }
+  if ($('filtros')) $('filtros').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-filtro]'); if (!b) return; let n = 0;
+    $('filtros').querySelectorAll('.lj-chip').forEach(x => x.classList.toggle('ativo', x === b));
+    document.querySelectorAll('.lj-pedido-card').forEach(c => { const ok = b.dataset.filtro === 'todos' || (c.dataset.grupos || '').split(' ').includes(b.dataset.filtro); c.hidden = !ok; if (ok) n++; });
+    $('filtroVazio').hidden = n > 0;
+  });
+})();
+</script>
 </body>
 </html>

@@ -91,9 +91,10 @@ function mp_cancelar(PDO $pdo, string $orderId): void {
 function mp_criar_pix(PDO $pdo, int $pedido): array {
     $cfg = mp_cfg($pdo);
     if (!$cfg['pronto']) return ['ok' => false, 'erro' => 'O pagamento por Pix não está disponível no momento.', 'pix' => null];
-    $q = $pdo->prepare('SELECT id, cliente_nome, email_contato FROM pedidos WHERE id = ?'); $q->execute([$pedido]);
+    $q = $pdo->prepare('SELECT id, cliente_nome, email_contato, status FROM pedidos WHERE id = ?'); $q->execute([$pedido]);
     $p = $q->fetch();
     if (!$p) return ['ok' => false, 'erro' => 'Pedido não encontrado.', 'pix' => null];
+    if ($p['status'] === 'Cancelado') return ['ok' => false, 'erro' => 'Este pedido foi cancelado.', 'pix' => null];
     $valor = pedido_saldo($pdo, $pedido);
     $falha = function (string $publico, string $tecnico = '') use ($pdo, $pedido) {
         $pdo->prepare("UPDATE pedidos SET pgto_forma='Pix', pgto_status='Erro' WHERE id=? AND (pgto_status IS NULL OR pgto_status <> 'Pago')")->execute([$pedido]);

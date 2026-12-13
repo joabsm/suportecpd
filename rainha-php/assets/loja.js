@@ -1,4 +1,4 @@
-// Área do cliente: vitrine → personalizar → meu pedido → dados → envio. Tudo em memória (as artes são arquivos, não ficam salvas se a página fechar).
+// Área do cliente: vitrine → personalizar → meu pedido → dados → envio. O pedido em andamento fica salvo neste aparelho (itens e dados no localStorage; artes no IndexedDB).
 (() => {
   'use strict';
   const D = JSON.parse(document.getElementById('dados').textContent);
@@ -7,14 +7,63 @@
   const prods = new Map(D.produtos.map(p => [p.id, p]));
   const mItem = new bootstrap.Modal($('mItem')), mCart = new bootstrap.Modal($('mCarrinho')), mDet = new bootstrap.Modal($('mDet'));
   let depoisDet = 0;           // produto a personalizar quando o modal de detalhes terminar de fechar
-  let cart = [];               // {pid, nome, preco, qtd, obs, file, previa, foto}
+  let cart = [];               // {uid, pid, nome, preco, qtd, obs, file, previa, foto, arteFaltando}
+  let restaurado = false;      // só grava o pedido salvo depois de ler o que já estava salvo
   let atual = null;            // produto aberto no modal (ou {id:0} = sob medida)
   let arteAtual = null;        // File escolhido no modal
   let enviado = false, enviando = false;
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const erro = (el, msg) => { el.textContent = msg; el.hidden = !msg; if (msg) el.scrollIntoView({block: 'nearest'}); };
-  const aviso = txt => { $('toastTxt').textContent = txt; bootstrap.Toast.getOrCreateInstance($('toastAdd'), {delay: 2200}).show(); };
+  const aviso = (txt, ms) => { $('toastTxt').textContent = txt; bootstrap.Toast.getOrCreateInstance($('toastAdd'), {delay: ms || 2600}).show(); };
+  const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+  /* ---------- Pedido salvo neste aparelho: não se perde ao atualizar a página ---------- */
+  const CHAVE = 'rainha_carrinho_v1', VALE_DIAS = 30;
+  const novoUid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const idb = {   // as artes (arquivos) ficam no IndexedDB; se o navegador não permitir, o pedido é salvo sem elas
+    abrir() { return new Promise((ok, no) => { try { const r = indexedDB.open('rainha_loja', 1); r.onupgradeneeded = () => r.result.createObjectStore('artes'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); },
+    async op(modo, fn) { const db = await this.abrir(); return new Promise((ok, no) => { const tx = db.transaction('artes', modo); const rq = fn(tx.objectStore('artes')); tx.oncomplete = () => { db.close(); ok(rq && rq.result); }; tx.onerror = tx.onabort = () => { db.close(); no(tx.error); }; }); },
+    guardar(k, blob) { return this.op('readwrite', s => s.put(blob, k)); },
+    ler(k) { return this.op('readonly', s => s.get(k)); },
+    apagar(k) { return this.op('readwrite', s => s.delete(k)); },
+    limpar() { return this.op('readwrite', s => s.clear()); },
+  };
+  const qtdTotal = () => cart.reduce((s, i) => s + i.qtd, 0);
+  const CAMPOS = ['fNome', 'fTel', 'fEnd', 'fData', 'fObs', 'fEmail', 'fCupom'];
+  let salvarT = null;
+  function salvar() {
+    if (!restaurado) return;
+    try {
+      localStorage.setItem('rainha_cart_n', String(qtdTotal()));
+      if (!cart.length) { localStorage.removeItem(CHAVE); return; }
+      const form = {}; CAMPOS.forEach(id => { form[id] = $(id).value; }); form.entrega = entregaAtual(); form.pgto = pgtoAtual();
+      localStorage.setItem(CHAVE, JSON.stringify({t: Date.now(), itens: cart.map(i => ({uid: i.uid, pid: i.pid, nome: i.nome, qtd: i.qtd, obs: i.obs, temArte: !!(i.file || i.arteFaltando)})), form}));
+    } catch (e) { /* armazenamento cheio ou bloqueado: o pedido continua funcionando, só não fica salvo */ }
+  }
+  const salvarLogo = () => { clearTimeout(salvarT); salvarT = setTimeout(salvar, 350); };
+  function limparSalvo() { try { localStorage.removeItem(CHAVE); localStorage.setItem('rainha_cart_n', '0'); } catch (e) {} idb.limpar().catch(() => {}); }
+  async function restaurar() {
+    let est = null; try { est = JSON.parse(localStorage.getItem(CHAVE) || 'null'); } catch (e) {}
+    if (!est || !Array.isArray(est.itens) || !est.itens.length) return null;
+    if (Date.now() - (est.t || 0) > VALE_DIAS * 864e5) { limparSalvo(); return null; }
+    let tirados = 0, semArte = 0;
+    for (const s of est.itens.slice(0, D.maxItens)) {
+      const pid = +s.pid || 0, p = pid ? prods.get(pid) : null;
+      if (pid && !p) { tirados++; continue; }                                    // produto não está mais na loja
+      if (!pid && String(s.nome || '').trim().length < 3) continue;
+      const it = {uid: String(s.uid || novoUid()), pid, nome: pid ? p.nome : String(s.nome).slice(0, 120), preco: pid ? p.preco : 0, qtd: Math.max(1, Math.min(999, +s.qtd || 1)), obs: String(s.obs || '').slice(0, 500), file: null, previa: null, foto: pid ? p.foto : null, arteFaltando: false};
+      if (s.temArte) {
+        try { const f = await idb.ler(it.uid); if (f) { it.file = (f instanceof File) ? f : new File([f], 'arte.jpg', {type: f.type || 'image/jpeg'}); it.previa = URL.createObjectURL(it.file); } else { it.arteFaltando = true; semArte++; } }
+        catch (e) { it.arteFaltando = true; semArte++; }
+      }
+      cart.push(it);
+    }
+    const f = est.form || {};
+    CAMPOS.forEach(id => { if (typeof f[id] === 'string' && f[id] !== '' && $(id)) $(id).value = f[id]; });
+    ['entrega', 'pgto'].forEach(n => { if (f[n]) { const r = document.querySelector(`input[name="${n}"][value="${CSS.escape(f[n])}"]`); if (r && !(r.closest('.lj-op') || {}).hidden) r.checked = true; } });
+    return {n: cart.length, tirados, semArte};
+  }
 
   /* ---------- Imagem: reduz fotos grandes antes de enviar ---------- */
   async function preparar(file) {
@@ -35,6 +84,20 @@
   }
 
   /* ---------- Modal do item ---------- */
+  const CORES = [['Rosa', '#e86a9f'], ['Vermelho', '#d62839'], ['Dourado', '#c9a227'], ['Azul', '#2b5aa6'], ['Verde', '#2f9e6b'], ['Lilás', '#8e6bd1'], ['Preto', '#222222'], ['Branco', '#ffffff']];
+  let corAtual = '';
+  $('itCores').innerHTML = CORES.map(([n, h]) => `<button type="button" class="lj-cor" data-cor="${n}" aria-pressed="false"><i style="background:${h}"></i>${n}</button>`).join('');
+  $('itCores').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-cor]'); if (!b) return;
+    corAtual = corAtual === b.dataset.cor ? '' : b.dataset.cor;   // tocar de novo desmarca
+    $('itCores').querySelectorAll('[data-cor]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.cor === corAtual)));
+  });
+  function totalItem() { const q = Math.max(1, Math.min(999, parseInt($('itQtd').value, 10) || 1)); $('itUnit').textContent = atual && atual.preco > 0 ? brl(atual.preco) + ' cada' : 'valor a combinar'; $('itTotal').textContent = atual && atual.preco > 0 ? brl(atual.preco * q) : ''; }
+  function montarObs() {
+    const p = [], f = $('itFrase').value.trim(), t = $('itTema').value.trim(), x = $('itObs').value.trim();
+    if (f) p.push('Frase: ' + f); if (t) p.push('Tema: ' + t); if (corAtual) p.push('Cor principal: ' + corAtual); if (x) p.push(x);
+    return p.join(' · ').slice(0, 500);
+  }
   function abrirItem(id) {
     atual = id ? prods.get(id) : {id: 0, nome: 'Algo sob medida', desc: 'Conte a sua ideia e nós preparamos um orçamento.', preco: 0, foto: null};
     if (!atual) return;
@@ -44,8 +107,9 @@
     $('itPreco').innerHTML = atual.de ? `<s class="text-secondary fw-normal small">${brl(atual.de)}</s> ${brl(atual.preco)}` : (atual.preco > 0 ? brl(atual.preco) : 'Valor a combinar');
     $('itFoto').innerHTML = atual.foto ? `<img src="${esc(atual.foto)}" alt="">` : `<i class="bi bi-${id ? 'gift' : 'stars'}" aria-hidden="true"></i>`;
     $('itLivreBox').hidden = !!id; $('itLivre').value = '';
-    $('itQtd').value = 1; $('itObs').value = ''; $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true;
-    erro($('itErro'), '');
+    $('itQtd').value = 1; $('itObs').value = ''; $('itFrase').value = ''; $('itTema').value = ''; corAtual = ''; $('itCores').querySelectorAll('[data-cor]').forEach(x => x.setAttribute('aria-pressed', 'false'));
+    $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true;
+    erro($('itErro'), ''); totalItem();
     mItem.show();
   }
   /* ---------- Detalhes do produto ---------- */
@@ -68,7 +132,8 @@
     const d = ev.target.closest('[data-detalhe]'); if (d) { abrirDetalhe(+d.dataset.detalhe); return; }
     const b = ev.target.closest('[data-produto]'); if (b) abrirItem(+b.dataset.produto);
   });
-  const qtdAjusta = d => { $('itQtd').value = Math.max(1, Math.min(999, (parseInt($('itQtd').value, 10) || 1) + d)); };
+  const qtdAjusta = d => { $('itQtd').value = Math.max(1, Math.min(999, (parseInt($('itQtd').value, 10) || 1) + d)); totalItem(); };
+  $('itQtd').addEventListener('input', totalItem);
   $('qtdMenos').onclick = () => qtdAjusta(-1); $('qtdMais').onclick = () => qtdAjusta(1);
 
   $('itArte').addEventListener('change', async ev => {
@@ -87,32 +152,34 @@
     if (!atual.id && livre.length < 3) { erro($('itErro'), 'Diga qual produto você quer.'); $('itLivre').focus(); return; }
     if (cart.length >= D.maxItens) { erro($('itErro'), `O pedido pode ter até ${D.maxItens} itens. Finalize este e faça outro.`); return; }
     const qtd = Math.max(1, Math.min(999, parseInt($('itQtd').value, 10) || 1));
-    cart.push({pid: atual.id || 0, nome: atual.id ? atual.nome : livre, preco: atual.preco || 0, qtd, obs: $('itObs').value.trim(), file: arteAtual, previa: arteAtual ? URL.createObjectURL(arteAtual) : null, foto: atual.foto || null});
+    const it = {uid: novoUid(), pid: atual.id || 0, nome: atual.id ? atual.nome : livre, preco: atual.preco || 0, qtd, obs: montarObs(), file: arteAtual, previa: arteAtual ? URL.createObjectURL(arteAtual) : null, foto: atual.foto || null, arteFaltando: false};
+    cart.push(it); if (arteAtual) idb.guardar(it.uid, arteAtual).catch(() => { it.salvarArteFalhou = true; });
     mItem.hide(); renderCart(); aviso('Adicionado ao seu pedido!');
   };
 
   /* ---------- Carrinho ---------- */
   function total() { return cart.reduce((s, i) => s + i.qtd * i.preco, 0); }
   function renderCart() {
-    $('cartCount').textContent = cart.reduce((s, i) => s + i.qtd, 0);
+    const nq = qtdTotal(); document.querySelectorAll('.lj-cartcount').forEach(b => { b.textContent = nq; b.classList.toggle('zero', nq < 1); });
     const lista = $('cartLista'); lista.innerHTML = '';
     cart.forEach((it, idx) => {
       const li = document.createElement('li');
       const img = it.previa || it.foto;
       li.innerHTML = `<div class="lj-mini">${img ? `<img src="${esc(img)}" alt="">` : '<i class="bi bi-gift" aria-hidden="true"></i>'}</div>
         <div class="flex-grow-1 min-w-0"><div class="lj-item-nome">${esc(it.pid ? it.nome : 'Sob medida: ' + it.nome)}</div>
-        <div class="small" style="color:var(--gold)">${it.preco > 0 ? brl(it.preco) + ' cada' : 'Valor a combinar'}</div>
+        <div class="small" style="color:#9a7b12;font-weight:800">${it.preco > 0 ? brl(it.preco) + ' cada · ' + brl(it.preco * it.qtd) : 'Valor a combinar'}</div>
         ${it.obs ? `<div class="lj-item-obs">${esc(it.obs)}</div>` : ''}
-        ${it.file ? '<div class="small text-success"><i class="bi bi-image" aria-hidden="true"></i> Sua arte será enviada</div>' : ''}
+        ${it.file ? '<div class="small text-success"><i class="bi bi-image" aria-hidden="true"></i> Sua arte será enviada</div>' : ''}${it.arteFaltando ? '<div class="small text-danger"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> A arte não ficou salva neste aparelho. Remova este item e adicione de novo para enviar a arte.</div>' : ''}
         <div class="lj-qtd"><button type="button" class="btn btn-outline-secondary" data-q="-1" aria-label="Diminuir quantidade de ${esc(it.nome)}"><i class="bi bi-dash" aria-hidden="true"></i></button><output aria-live="polite">${it.qtd}</output><button type="button" class="btn btn-outline-secondary" data-q="1" aria-label="Aumentar quantidade de ${esc(it.nome)}"><i class="bi bi-plus" aria-hidden="true"></i></button>
         <button type="button" class="btn btn-sm text-danger text-decoration-none ms-2" data-rm aria-label="Remover ${esc(it.nome)} do pedido"><i class="bi bi-trash" aria-hidden="true"></i> Remover</button></div></div>`;
       li.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { it.qtd = Math.max(1, Math.min(999, it.qtd + +b.dataset.q)); renderCart(); });
-      li.querySelector('[data-rm]').onclick = () => { cart.splice(idx, 1); renderCart(); };
+      li.querySelector('[data-rm]').onclick = () => { cart.splice(idx, 1); idb.apagar(it.uid).catch(() => {}); renderCart(); };
       lista.appendChild(li);
     });
     $('cartVazio').hidden = cart.length > 0; $('cartTotalBox').hidden = $('cartAviso').hidden = cart.length === 0;
     $('cartTotal').textContent = brl(total());
     $('cartAvancar').disabled = cart.length === 0;
+    salvar();
   }
   /* ---------- Entrega, cupom e resumo (os valores vêm do servidor) ---------- */
   const E = D.entrega;
@@ -166,11 +233,11 @@
   const criarConta = () => !!(D.contas && !conta && $('fCriar') && $('fCriar').checked);
   function atualizarConta() {
     if (!D.contas) return;
-    const b = $('btnConta');
-    if (b && conta && b.tagName !== 'A') {   // o botão "Entrar" vira "Olá, Maria"
-      const a = document.createElement('a'), pri = conta.nome.split(' ')[0];
-      a.id = 'btnConta'; a.className = 'btn btn-sm btn-outline-primary'; a.href = 'minha_conta.php'; a.setAttribute('aria-label', 'Minha conta (' + pri + ')');
-      a.innerHTML = '<i class="bi bi-person-check" aria-hidden="true"></i> <span>Olá, ' + esc(pri) + '</span>'; b.replaceWith(a);
+    if (conta) {   // o "Entrar" vira "Olá, Maria" e passa a abrir a página da conta
+      const pri = conta.nome.split(' ')[0];
+      document.querySelectorAll('[data-abrir-conta]').forEach(a => { a.removeAttribute('data-abrir-conta'); a.href = 'minha_conta.php'; });
+      document.querySelectorAll('.lj-conta-rotulo').forEach(r => { r.textContent = 'Olá, ' + pri; });
+      const b = $('btnConta'); if (b) b.setAttribute('aria-label', 'Minha conta (' + pri + ')');
     }
     $('contaBox').hidden = false; $('contaOff').hidden = !!conta; $('contaOn').hidden = !conta; if (conta) $('contaNome').textContent = conta.nome;
     $('grpCriar').hidden = !!conta;
@@ -198,7 +265,7 @@
     finally { btn.disabled = false; btn.textContent = txt; }
   }
   if (D.contas) {
-    if ($('btnConta') && $('btnConta').tagName === 'BUTTON') $('btnConta').onclick = () => abrirConta(false);
+    document.addEventListener('click', ev => { const a = ev.target.closest('[data-abrir-conta]'); if (a) { ev.preventDefault(); abrirConta(false); } });
     $('contaEntrar').onclick = () => abrirConta(true);
     $('mConta').addEventListener('hidden.bs.modal', () => { if (reabrirCarrinho) { reabrirCarrinho = false; mCart.show(); } });
     $('fLogin').addEventListener('submit', ev => { ev.preventDefault(); enviarConta($('fLogin'), $('lgBtn'), 'entrar'); });
@@ -270,7 +337,8 @@
     $('cartTitulo').textContent = p === 'itens' ? 'Meu pedido' : p === 'dados' ? 'Seus dados' : 'Pedido enviado';
     erro($('cartErro'), '');
   };
-  $('btnCarrinho').onclick = () => { passo('itens'); renderCart(); mCart.show(); };
+  const abrirCarrinho = () => { passo('itens'); renderCart(); mCart.show(); };
+  document.querySelectorAll('[data-abrir-carrinho]').forEach(b => { b.onclick = abrirCarrinho; });
   $('cartMais').onclick = () => mCart.hide();
   $('cartAvancar').onclick = () => { passo('dados'); montarEntrega(); atualizarConta(); preencher(); cotar(); setTimeout(() => $('fNome').focus(), 300); };
   $('cartVoltar').onclick = () => passo('itens');
@@ -308,13 +376,52 @@
       try { const lista = JSON.parse(localStorage.getItem('rainha_pedidos') || '[]').filter(x => x.n !== j.numero); lista.unshift({n: j.numero, t: tel}); localStorage.setItem('rainha_pedidos', JSON.stringify(lista.slice(0, 5))); } catch (e) {}
       $('okConta').hidden = !j.conta;
       if (j.conta) { conta = j.conta; atualizarConta(); }
-      cart = []; enviado = true; renderCart(); passo('ok'); mostrarPix(j, tel);
+      cart = []; enviado = true; limparSalvo(); renderCart(); passo('ok'); mostrarPix(j, tel);
     } catch (e) { erro($('cartErro'), e.message); }
     finally { enviando = false; btn.disabled = false; btn.querySelector('span').textContent = txt; }
   };
   $('mCarrinho').addEventListener('hidden.bs.modal', () => { if (!$('paneOk').hidden) { pararVigia(); passo('itens'); $('paneDados').reset(); resetPix(); $('okConta').hidden = true; if ($('grpSenha')) $('grpSenha').hidden = true; atualizarConta(); montarPagamento(); enviado = false; } });
 
+  /* ---------- Busca e categorias da vitrine ---------- */
+  const cards = [...document.querySelectorAll('#vitrine .lj-card')];
+  let catAtual = 'todos', termo = '';
+  function filtrar() {
+    const t = norm(termo); let reais = 0, visiveis = 0;
+    cards.forEach(c => {
+      const livre = c.hasAttribute('data-livre');
+      const okCat = catAtual === 'todos' || c.dataset.cat === catAtual;
+      const mostra = okCat && (!t || norm(c.dataset.nome).includes(t));
+      c.hidden = !mostra; if (mostra) { visiveis++; if (!livre) reais++; }
+    });
+    $('semResultado').hidden = visiveis > 0;
+    $('contagem').textContent = reais === 1 ? '1 produto' : reais + ' produtos';
+  }
+  if ($('chips')) $('chips').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-cat]'); if (!b) return;
+    catAtual = b.dataset.cat; $('chips').querySelectorAll('.lj-chip').forEach(x => x.classList.toggle('ativo', x === b)); filtrar();
+  });
+  $('busca').addEventListener('input', () => { termo = $('busca').value; filtrar(); });
+  $('busca').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); const v = document.getElementById('vitrine'); if (v) v.scrollIntoView({behavior: 'smooth', block: 'start'}); } });
+  document.querySelectorAll('[data-busca-foco]').forEach(b => { b.onclick = () => { window.scrollTo({top: 0, behavior: 'smooth'}); $('busca').focus(); }; });
+  filtrar();
+
+  CAMPOS.forEach(id => { $(id).addEventListener('input', salvarLogo); $(id).addEventListener('change', salvarLogo); });
+  document.querySelectorAll('input[name="entrega"],input[name="pgto"]').forEach(r => r.addEventListener('change', salvarLogo));
+  window.addEventListener('pagehide', salvar);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') salvar(); });
+
   atualizarConta();
-  window.addEventListener('beforeunload', e => { if (cart.length && !enviado) { e.preventDefault(); e.returnValue = ''; } });
   renderCart();
+  restaurar().catch(() => null).then(r => {
+    restaurado = true; renderCart(); aplicarEntrega();
+    if (r && r.n > 0) {
+      let m = 'Recuperamos o seu pedido: ' + r.n + (r.n === 1 ? ' item' : ' itens') + '.';
+      if (r.tirados) m += ' ' + r.tirados + (r.tirados === 1 ? ' produto saiu da loja e foi removido.' : ' produtos saíram da loja e foram removidos.');
+      if (r.semArte) m += ' Reenvie a arte indicada no pedido.';
+      aviso(m, 5200);
+    }
+    const q = new URLSearchParams(location.search);
+    if (q.get('carrinho') === '1') { abrirCarrinho(); history.replaceState(null, '', 'loja.php'); }
+    else if (q.get('buscar') === '1') { $('busca').focus(); }
+  });
 })();

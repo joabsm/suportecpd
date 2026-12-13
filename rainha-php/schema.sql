@@ -59,6 +59,7 @@ CREATE TABLE produtos (
   preco_promo DECIMAL(10,2) NULL,    -- preço promocional na loja online
   promo_ate DATE NULL,               -- última data da promoção (vazio = sem fim)
   detalhes TEXT NULL,                -- texto longo mostrado na loja online (tamanho, material, prazo...)
+  categoria VARCHAR(40) NULL,        -- filtro da loja online (Canecas, Copos e garrafas...)
   foto VARCHAR(80) NULL,
   foto_credito VARCHAR(255) NULL,   -- crédito do autor quando a foto veio da internet (CC BY)
   no_catalogo TINYINT(1) NOT NULL DEFAULT 1,
@@ -130,7 +131,7 @@ CREATE TABLE pedidos (
   valor DECIMAL(10,2) NOT NULL DEFAULT 0,       -- total já com o desconto
   desconto DECIMAL(10,2) NOT NULL DEFAULT 0,    -- desconto dado (R$)
   custo_extra DECIMAL(10,2) NOT NULL DEFAULT 0,  -- insumos, arte etc. (entra no lucro da venda)
-  status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue') NOT NULL DEFAULT 'Novo',
+  status ENUM('Novo','Em produção','Pronto','Aguardando retirada','Saiu para entrega','Entregue','Cancelado') NOT NULL DEFAULT 'Novo',
   venda_id INT NULL,              -- venda gerada ao marcar como Entregue
   arte_arquivo VARCHAR(80) NULL,   -- imagem da arte (pasta uploads)
   arte_status ENUM('Sem arte','Enviada','Aprovada') NOT NULL DEFAULT 'Sem arte',
@@ -143,6 +144,11 @@ CREATE TABLE pedidos (
   pgto_forma VARCHAR(10) NULL,                    -- 'Pix' (pagar agora, pela loja) ou 'Depois' (combinar o pagamento)
   pgto_status VARCHAR(12) NULL,                   -- situação do Pix mais recente: Aguardando, Pago, Expirado, Recusado, Cancelado, Erro
   conta_id INT NULL,                              -- conta de cliente da loja (login opcional) que fez o pedido
+  cancel_pedido_em DATETIME NULL,                 -- a cliente pediu o cancelamento (a Rainha ainda vai decidir)
+  cancel_motivo VARCHAR(300) NULL,                -- motivo dado pela cliente
+  cancel_resposta VARCHAR(300) NULL,              -- resposta da Rainha quando recusa o pedido de cancelamento
+  cancelado_em DATETIME NULL,
+  cancelado_por VARCHAR(10) NULL,                 -- 'Cliente' ou 'Rainha'
   KEY idx_pedido_conta (conta_id),
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,
@@ -230,8 +236,27 @@ CREATE TABLE pedido_pagamentos (
   data_pagamento DATE NOT NULL,
   mp_order VARCHAR(40) NULL,          -- Pix pelo site: código da order no Mercado Pago (aparece no comprovante)
   mp_pagamento VARCHAR(60) NULL,      -- Pix pelo site: código do pagamento no Mercado Pago
+  estornado TINYINT(1) NOT NULL DEFAULT 0,  -- 1 = dinheiro devolvido à cliente (pedido cancelado): fica só como controle, não entra nas somas
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Pedidos cancelados ou excluídos sem entrega: ficam no fluxo de caixa só como CONTROLE (não entram nas somas)
+CREATE TABLE pedido_baixas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NULL,
+  cliente_nome VARCHAR(120) NOT NULL,
+  descricao VARCHAR(250) NULL,
+  valor DECIMAL(10,2) NOT NULL DEFAULT 0,
+  pago DECIMAL(10,2) NOT NULL DEFAULT 0,
+  devolvido TINYINT(1) NOT NULL DEFAULT 0,
+  motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado',   -- 'Cancelado' ou 'Excluído'
+  quem VARCHAR(10) NULL,
+  obs VARCHAR(300) NULL,
+  data DATE NOT NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_baixa_pedido (pedido_id),
+  KEY idx_baixa_data (data)
 ) ENGINE=InnoDB;
 
 CREATE TABLE orcamentos (

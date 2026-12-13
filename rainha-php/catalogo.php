@@ -21,6 +21,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($zap !== '' && strlen($zap) <= 11) $zap = '55' . $zap;
         config_set($pdo, 'loja_ativa', post('ativa') === '1' ? '1' : '0');
         config_set($pdo, 'loja_whatsapp', $zap);
+        config_set($pdo, 'loja_endereco', mb_substr(trim(post('endereco')), 0, 200));
+        config_set($pdo, 'loja_horario', mb_substr(trim(post('horario')), 0, 200));
+        config_set($pdo, 'loja_instagram', mb_substr(trim(post('instagram')), 0, 80));
+        config_set($pdo, 'loja_prazo', mb_substr(trim(post('prazo')), 0, 120));
         flash(post('ativa') === '1' ? 'Loja ligada: o link já funciona para os clientes.' : 'Loja desligada: os clientes não conseguem mais fazer pedidos.'); go('catalogo.php#aba-loja');
     } elseif (post('acao') === 'entrega') {
         $ret = post('retirada') === '1'; $del = post('delivery') === '1';
@@ -166,6 +170,12 @@ page_start('Minha loja', 'catalogo');
     </div>
     <div class="col-12 col-md-5"><label class="form-label mb-1" for="lojaZap">WhatsApp da loja (aparece para o cliente)</label>
       <input class="form-control" id="lojaZap" name="whatsapp" inputmode="tel" autocomplete="off" placeholder="(98) 91234-5678" value="<?= e($zap !== '' ? preg_replace('/^55/', '', $zap) : '') ?>"></div>
+    <div class="col-12 col-md-3 d-none d-md-block"></div>
+    <div class="col-12"><hr class="my-1"><div class="fw-bold">Informações que aparecem na loja (rodapé e perguntas frequentes)</div><div class="form-text">Deixe em branco o que não quiser mostrar. Nada aparece para o cliente se estiver vazio.</div></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="lojaEnd">Endereço</label><input class="form-control" id="lojaEnd" name="endereco" maxlength="200" autocomplete="off" placeholder="Rua, número, bairro, cidade" value="<?= e(config_get($pdo, 'loja_endereco')) ?>"></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="lojaHor">Horário de atendimento</label><input class="form-control" id="lojaHor" name="horario" maxlength="200" autocomplete="off" placeholder="Seg a sex 9h às 18h · Sáb 9h às 13h" value="<?= e(config_get($pdo, 'loja_horario')) ?>"></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="lojaIg">Instagram</label><input class="form-control" id="lojaIg" name="instagram" maxlength="80" autocomplete="off" placeholder="@rainhadospersonalizados" value="<?= e(config_get($pdo, 'loja_instagram')) ?>"></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="lojaPrazo">Prazo de produção</label><input class="form-control" id="lojaPrazo" name="prazo" maxlength="120" autocomplete="off" placeholder="Produção em 2 a 3 dias úteis" value="<?= e(config_get($pdo, 'loja_prazo')) ?>"></div>
     <div class="col-12 col-md-3"><button class="btn btn-primary w-100">Salvar</button></div>
   </form>
   <hr>

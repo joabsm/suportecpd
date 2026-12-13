@@ -28,9 +28,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('produtos.php'); }
         $fid = (int)post('fornecedor_id');
         if ($fid) { $q = $pdo->prepare('SELECT COUNT(*) FROM fornecedores WHERE id=?'); $q->execute([$fid]); if (!$q->fetchColumn()) $fid = 0; }
-        $v = [post('nome'), max(0, (int)post('estoque')), max(0, (float)post('valor_custo')), max(0, (float)post('valor_venda')), mb_substr(post('descricao'), 0, 200), $foto, post('no_catalogo') === '0' ? 0 : 1, $fid ?: null, $cod, $credito, mb_substr(trim(post('detalhes')), 0, 1500) ?: null];
-        if ($id) $pdo->prepare('UPDATE produtos SET nome=?, estoque=?, valor_custo=?, valor_venda=?, descricao=?, foto=?, no_catalogo=?, fornecedor_id=?, codigo_barras=?, foto_credito=?, detalhes=? WHERE id=?')->execute([...$v, $id]);
-        else $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito, detalhes) VALUES (?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
+        $v = [post('nome'), max(0, (int)post('estoque')), max(0, (float)post('valor_custo')), max(0, (float)post('valor_venda')), mb_substr(post('descricao'), 0, 200), $foto, post('no_catalogo') === '0' ? 0 : 1, $fid ?: null, $cod, $credito, mb_substr(trim(post('detalhes')), 0, 1500) ?: null, mb_substr(trim(post('categoria')), 0, 40) ?: null];
+        if ($id) $pdo->prepare('UPDATE produtos SET nome=?, estoque=?, valor_custo=?, valor_venda=?, descricao=?, foto=?, no_catalogo=?, fornecedor_id=?, codigo_barras=?, foto_credito=?, detalhes=?, categoria=? WHERE id=?')->execute([...$v, $id]);
+        else $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito, detalhes, categoria) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
         if ($antiga && $antiga !== $foto) arte_apagar($antiga);
         if ($falhaFoto) flash('Produto salvo, mas não foi possível baixar a foto escolhida. Tente de novo ou envie a sua foto.', 'warning');
         else flash('Produto salvo.');
@@ -47,6 +47,7 @@ $s = $pdo->prepare('SELECT p.*, f.nome AS fornecedor FROM produtos p LEFT JOIN f
 $s->execute(["%$q%", "%$q%"]);
 $lista = $s->fetchAll();
 
+try { $categorias = $pdo->query("SELECT DISTINCT categoria FROM produtos WHERE categoria IS NOT NULL AND categoria <> '' ORDER BY categoria")->fetchAll(PDO::FETCH_COLUMN); } catch (Throwable) { $categorias = []; }
 $fornecedores = $pdo->query('SELECT id, nome FROM fornecedores ORDER BY nome')->fetchAll();
 
 page_start('Produtos', 'produtos');
@@ -105,6 +106,7 @@ page_start('Produtos', 'produtos');
     </div></div>
   <div class="mb-3"><label class="form-label" for="pForn">Fornecedor <span class="text-secondary fw-normal">(opcional)</span></label>
     <select class="form-select" id="pForn" name="fornecedor_id"><option value="">Sem fornecedor</option><?php foreach ($fornecedores as $fo): ?><option value="<?= $fo['id'] ?>"><?= e($fo['nome']) ?></option><?php endforeach; ?></select></div>
+  <div class="mb-3"><label class="form-label" for="pCateg">Categoria na loja <span class="text-secondary fw-normal">(opcional · cria os filtros da vitrine, ex.: Canecas, Copos e garrafas)</span></label><input class="form-control" id="pCateg" name="categoria" list="listaCateg" maxlength="40" autocomplete="off"><datalist id="listaCateg"><?php foreach ($categorias as $cg): ?><option value="<?= e($cg) ?>"><?php endforeach; ?></datalist></div>
   <div><label class="form-label" for="pCat">Na loja online (catálogo)</label><select class="form-select" id="pCat" name="no_catalogo"><option value="1">Publicado</option><option value="0">Oculto</option></select></div>
 <?php modal_foot(); delete_modal('Excluir produto?'); ?>
 <script>
