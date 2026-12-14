@@ -25,7 +25,9 @@ Rode `mysql -u root -p < migracao_v2.sql` e depois substitua os arquivos.
 Rode `mysql -u root -p < migracao_v3.sql` (cria a tabela de despesas) e substitua os arquivos.
 
 ## Backup
-- Menu **Backup**: baixar cópia completa ou salvar no servidor.
+- Configurações → **Backup**: backup completo (dados + fotos e artes da pasta `uploads`) em partes .zip de até 8 MB, ou só os dados (.sql).
+- **Restaurar**: envie o .sql ou as partes .zip (uma por vez no InfinityFree, começando pela parte 1). Antes de trocar os dados, o sistema guarda uma cópia em `backups/`.
+- Mudar de servidor: baixe todas as partes no sistema antigo e restaure no novo. Usuário e senha vêm junto com os dados.
 - Automático (cron, todo dia às 2h): `0 2 * * * php /caminho/rainha-php/backup_cli.php`
 - Restaurar: `mysql -u usuario -p rainha_personalizados < arquivo.sql`
 

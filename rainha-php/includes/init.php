@@ -43,6 +43,12 @@ function dias_aniv(string $nasc): int {
     return (int)$hoje->diff($b)->days;
 }
 
+// Envio maior que o limite do servidor: o PHP descarta tudo (inclusive a proteção do formulário). Explica em vez de dizer "sessão expirada".
+if (PHP_SAPI !== 'cli' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !$_POST && !$_FILES && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+    http_response_code(413);
+    header('Content-Type: text/html; charset=utf-8');
+    exit('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arquivo grande demais</title><body style="font-family:system-ui,sans-serif;max-width:560px;margin:40px auto;padding:0 16px;color:#3d3340"><h1 style="color:#1d2b4f;font-size:1.4rem">Arquivo grande demais para este servidor</h1><p>O envio passou do limite desta hospedagem (' . htmlspecialchars((string)ini_get('post_max_size')) . '). Se for um backup, gere as partes com tamanho menor e envie <b>uma parte de cada vez</b>.</p><p><a href="javascript:history.back()" style="color:#c2336a;font-weight:700">Voltar</a></p></body></html>');
+}
 // Proteção contra envio forjado de formulários (SEM_CSRF: só para o aviso automático do Mercado Pago, que não tem sessão e é conferido de outra forma)
 if (PHP_SAPI !== 'cli' && !defined('SEM_CSRF') && $_SERVER['REQUEST_METHOD'] === 'POST' && !hash_equals(csrf(), (string)($_POST['csrf'] ?? ''))) {
     http_response_code(419);
