@@ -133,3 +133,6 @@ function seg_chave(PDO $pdo): string {
 }
 function comprovante_token(PDO $pdo, int $pagamento): string { return substr(hash_hmac('sha256', 'comprovante|' . $pagamento, seg_chave($pdo)), 0, 24); }
 function comprovante_url(PDO $pdo, int $pagamento): string { return loja_url('comprovante.php?p=' . $pagamento . '&k=' . comprovante_token($pdo, $pagamento)); }
+/** Link de pagamento do pedido (página pública assinada: quem recebe o link vê o pedido e paga por Pix). */
+function pagar_token(PDO $pdo, int $pedido): string { return substr(hash_hmac('sha256', 'pagar|' . $pedido, seg_chave($pdo)), 0, 24); }
+function pagar_url(PDO $pdo, int $pedido): string { return loja_url('pagar.php?p=' . $pedido . '&k=' . pagar_token($pdo, $pedido)); }

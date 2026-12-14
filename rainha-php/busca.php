@@ -11,7 +11,7 @@ $res = [];
 try {
     $s = $pdo->prepare("SELECT id, cliente_nome, status, valor FROM pedidos WHERE id = ? OR cliente_nome LIKE ? OR descricao LIKE ? ORDER BY (id = ?) DESC, id DESC LIMIT 5");
     $s->execute([$num, $like, $like, $num]);
-    foreach ($s as $r) $res[] = ['tipo' => 'pedido', 'ico' => 'clipboard-check', 'rotulo' => 'Pedido nº ' . $r['id'] . ' · ' . $r['cliente_nome'], 'detalhe' => $r['status'] . ' · ' . brl($r['valor']), 'href' => $r['status'] === 'Cancelado' ? 'pedidos.php?cancelados=1#cancelados' : 'pedidos.php#ped-' . $r['id']];
+    foreach ($s as $r) $res[] = ['tipo' => 'pedido', 'ico' => 'clipboard-check', 'rotulo' => 'Pedido nº ' . $r['id'] . ' · ' . $r['cliente_nome'], 'detalhe' => $r['status'] . ' · ' . brl($r['valor']), 'href' => $r['status'] === 'Cancelado' ? 'cancelados.php#ped-' . $r['id'] : 'pedidos.php#ped-' . $r['id']];
     $s = $pdo->prepare('SELECT nome, telefone FROM clientes WHERE nome LIKE ? OR telefone LIKE ? ORDER BY nome LIMIT 4');
     $s->execute([$like, $like]);
     foreach ($s as $r) $res[] = ['tipo' => 'cliente', 'ico' => 'person', 'rotulo' => $r['nome'], 'detalhe' => (string)$r['telefone'], 'href' => 'clientes.php?q=' . rawurlencode($r['nome'])];

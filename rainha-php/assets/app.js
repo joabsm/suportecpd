@@ -1,8 +1,10 @@
 // Preenche os modais (novo/editar/excluir) a partir do botão que os abriu
 document.querySelectorAll('.modal').forEach(m => m.addEventListener('show.bs.modal', ev => {
   const b = ev.relatedTarget, f = m.querySelector('form');
-  if (!b || !f || !b.dataset.json) { if (b && f) f.reset(); return; }
-  f.reset();
+  // reset() não limpa campo escondido (ex.: o id): sem limpar, "Novo" logo depois de "Editar" alteraria o registro anterior
+  const limpar = () => { f.reset(); f.querySelectorAll('input[type=hidden]').forEach(i => { if (!['csrf', 'acao'].includes(i.name) && !i.hasAttribute('data-fixo')) i.value = ''; }); };
+  if (!b || !f || !b.dataset.json) { if (b && f) limpar(); return; }
+  limpar();
   const d = JSON.parse(b.dataset.json);
   f.querySelectorAll('[name]').forEach(i => { if (i.type !== 'file' && i.name in d) i.value = d[i.name] ?? ''; });   // campo de arquivo não aceita valor
   const t = m.querySelector('.modal-title');

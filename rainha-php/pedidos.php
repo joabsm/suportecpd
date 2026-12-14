@@ -153,15 +153,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$atual) $arteStatus = 'Sem arte';
         elseif ($novaArte && $arteStatus === 'Sem arte') $arteStatus = 'Enviada';
         $visao = isset(LOJA_VISOES[post('arte_visao')]) ? post('arte_visao') : 'foto';
+        $emailC = mb_substr(trim((string)post('email_contato')), 0, 120);
+        if ($emailC !== '' && !filter_var($emailC, FILTER_VALIDATE_EMAIL)) { if ($novaArte) arte_apagar($novaArte); flash('O e-mail da cliente parece incompleto. Confira e salve de novo.', 'danger'); go('pedidos.php'); }
+        $telC = mb_substr(trim((string)post('telefone_contato')), 0, 30);
+        $entT = in_array(post('entrega_tipo'), ['Retirada', 'Delivery'], true) ? post('entrega_tipo') : null;
+        $endC = $entT === 'Delivery' ? (mb_substr(trim((string)post('endereco_entrega')), 0, 400) ?: null) : null;
         $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra')), $atual, $arteStatus, $visao];
         $pdo->beginTransaction();
         try {
             if ($id) {
                 $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=?, arte_arquivo=?, arte_status=?, arte_visao=? WHERE id=?')->execute([...$v, $id]);
+                // contato e entrega só mudam quando vêm no formulário (outros jeitos de salvar não apagam o e-mail do Pix nem o telefone do site)
+                if (isset($_POST['telefone_contato'])) $pdo->prepare('UPDATE pedidos SET telefone_contato=? WHERE id=?')->execute([$telC ?: null, $id]);
+                if (isset($_POST['email_contato'])) $pdo->prepare('UPDATE pedidos SET email_contato=? WHERE id=?')->execute([$emailC ?: null, $id]);
+                if (isset($_POST['entrega_tipo'])) $pdo->prepare('UPDATE pedidos SET entrega_tipo=?, endereco_entrega=COALESCE(?, endereco_entrega) WHERE id=?')->execute([$entT, $endC, $id]);
                 $pdo->prepare('DELETE FROM pedido_itens WHERE pedido_id=?')->execute([$id]);
                 $pedidoId = $id;
             } else {
-                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status, arte_visao) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
+                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status, arte_visao, telefone_contato, email_contato, entrega_tipo, endereco_entrega) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([...$v, $telC ?: null, $emailC ?: null, $entT, $endC]);
                 $pedidoId = (int)$pdo->lastInsertId();
                 if ($sinal > 0) {
                     $forma = in_array(post('forma_sinal'), FORMAS, true) ? post('forma_sinal') : 'Pix';
@@ -177,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash('Não foi possível salvar o pedido.', 'danger'); go('pedidos.php');
         }
         if ($antigo && $antigo !== $atual) arte_apagar($antigo);
-        flash('Pedido salvo.');
+        flash($id ? 'Pedido nº ' . $pedidoId . ' salvo.' : 'Pedido nº ' . $pedidoId . ' criado na coluna Novo.' . ($valor - $sinal > 0.009 ? ' Para cobrar pelo Pix, toque em “Ver/editar” → “Link de pagamento” e envie para a cliente.' : ''));
         if ($valorAntes !== null && abs($valorAntes - $valor) > 0.009 && $pedidoId) {   // o valor mudou: a cliente vê o novo valor em "Acompanhar pedido" e, se ativou avisos, recebe notificação
             $faltaAgora = round($valor - pago_do_pedido($pdo, (int)$pedidoId), 2);
             push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': valor atualizado', 'Novo valor: ' . brl($valor) . ($faltaAgora > 0.009 ? '. Falta pagar ' . brl($faltaAgora) . '. Toque para ver e pagar.' : '. Toque para ver.'));
@@ -256,7 +265,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
         flash($rowEx['status'] === 'Entregue' ? 'Pedido excluído.' : 'Pedido excluído. Ele ficou no Fluxo de caixa só como controle (não soma).');
     }
-    go('pedidos.php');
+    $volta = basename((string)post('voltar'));
+    go(in_array($volta, ['cancelados.php', 'index.php'], true) ? $volta : 'pedidos.php');
 }
 $pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, COALESCE(c.telefone, p.telefone_contato) AS telefone,
     COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
@@ -283,6 +293,9 @@ $artesCli = [];   // artes enviadas pelo cliente na loja online
 try { foreach ($pdo->query('SELECT id, pedido_id, rotulo, arquivo FROM pedido_artes ORDER BY id') as $a) $artesCli[$a['pedido_id']][] = $a; } catch (Throwable) {}
 $modelos = msg_modelos($pdo);
 $cfgw = config_wa($pdo);
+$pixUlt = [];   // Pix mais recente de cada pedido (para mostrar a situação do link de pagamento)
+try { foreach ($pdo->query('SELECT x.pedido_id, x.status, x.valor, x.expira, x.criado_em, x.pago_em FROM pedido_pix x JOIN (SELECT MAX(id) m FROM pedido_pix GROUP BY pedido_id) u ON u.m = x.id') as $x) $pixUlt[$x['pedido_id']] = $x; } catch (Throwable) {}
+try { $pixLigado = mp_cfg($pdo)['pronto']; } catch (Throwable) { $pixLigado = false; }
 try { $lojaOn = loja_ativa($pdo); } catch (Throwable) { $lojaOn = false; }
 /** Variáveis dos textos de WhatsApp de um pedido. */
 function vars_msg(array $o, array $its, float $saldo, array $cfgw, bool $lojaOn): array {
@@ -378,7 +391,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
         </div>
       </div>
       <?php if (trim((string)$o['descricao']) !== '' && trim((string)$o['descricao']) !== $resumo): ?><p class="pedido-desc"><?= e($o['descricao']) ?></p><?php endif; ?>
-      <p class="pedido-prazo"><i class="bi bi-calendar-event" aria-hidden="true"></i> Prazo: <b><?= $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar' ?></b><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> · <i class="bi bi-truck" aria-hidden="true"></i> Entrega<?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> · <i class="bi bi-shop" aria-hidden="true"></i> Retirada na loja<?php endif; ?></p>
+      <p class="pedido-prazo"><i class="bi bi-calendar-event" aria-hidden="true"></i> Prazo: <b><?= $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar' ?></b><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> <span class="selo selo-entrega"><i class="bi bi-truck" aria-hidden="true"></i> Entrega</span><?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> <span class="selo selo-retirada"><i class="bi bi-shop" aria-hidden="true"></i> Retirada na loja</span><?php endif; ?></p>
       <?php if (!empty($artesCli[$o['id']]) || $o['arte_arquivo']): ?>
         <div class="d-flex align-items-center flex-wrap gap-2 mt-2">
           <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
@@ -432,7 +445,8 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
             <?php endforeach; ?>
           </ul>
         </div>
-        <span class="d-flex flex-wrap">
+        <button class="btn-mini btn-ver" aria-label="Ver ou editar o pedido nº <?= (int)$o['id'] ?> de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$', 'pago' => round((float)$o['pago'], 2), 'cancelavel' => pedido_cancelavel($o) && !$pend, 'link_pagar' => $o['valor'] - $o['pago'] > 0.009 ? pagar_url($pdo, (int)$o['id']) : '']) ?>"><i class="bi bi-eye" aria-hidden="true"></i> Ver/editar</button>
+        <span class="icones">
           <div class="dropdown">
             <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mudar o status do pedido de <?= e($o['cliente_nome']) ?> (agora: <?= e($o['status']) ?>)" title="Mudar status"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>
             <form method="post" class="dropdown-menu"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>">
@@ -440,9 +454,13 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
               <?php foreach (STATUS as $x): ?><button class="dropdown-item<?= $x === $o['status'] ? ' active' : '' ?>" name="status" value="<?= e($x) ?>"<?= $x === $o['status'] ? ' aria-current="true"' : '' ?>><?= e($x) ?></button><?php endforeach; ?>
             </form>
           </div>
+          <?php if ($o['status'] !== 'Cancelado' && $o['valor'] > 0 && $saldo > 0.009):
+              $lk = pagar_url($pdo, (int)$o['id']); $pu = $pixUlt[$o['id']] ?? null;
+              $msgLk = 'Olá, ' . explode(' ', trim($o['cliente_nome']))[0] . '! Segue o link para pagar o seu pedido nº ' . $o['id'] . ' na ' . $cfgw['loja'] . ' (' . brl($saldo) . '). É só abrir, conferir o pedido e pagar com Pix: ' . $lk; ?>
+            <button class="btn btn-icon" aria-label="Link de pagamento do pedido de <?= e($o['cliente_nome']) ?>" title="Link de pagamento (Pix)" data-bs-toggle="modal" data-bs-target="#mLink" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'falta' => $saldo, 'link' => $lk, 'wa' => wa_link((string)$o['telefone'], $msgLk), 'tel' => strlen(so_digitos((string)$o['telefone'])) >= 8, 'pix' => $pu ? ['status' => $pu['status'], 'valor' => (float)$pu['valor'], 'expira' => $pu['expira'] ? date('d/m H:i', strtotime((string)$pu['expira'])) : '', 'criado' => date('d/m H:i', strtotime((string)$pu['criado_em']))] : null]) ?>"><i class="bi bi-link-45deg" aria-hidden="true"></i></button>
+          <?php endif; ?>
           <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos e comprovantes de <?= e($o['cliente_nome']) ?>" title="Pagamentos e comprovantes" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" title="Receber pagamento" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
-          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" title="Editar" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$']) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
           <?php if (pedido_cancelavel($o) && !$pend): ?><button class="btn btn-icon" aria-label="Cancelar pedido de <?= e($o['cliente_nome']) ?>" title="Cancelar pedido" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>"><i class="bi bi-x-circle" aria-hidden="true"></i></button><?php endif; ?>
           <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" title="Excluir" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
         </span>
@@ -455,22 +473,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
 <?php endforeach; ?>
 </div>
 
-<?php if ($cancelados): ?>
-<details class="cancelados" id="cancelados"<?= isset($_GET['cancelados']) ? ' open' : '' ?>>
-  <summary class="fw-bold"><i class="bi bi-x-circle" aria-hidden="true"></i> Pedidos cancelados <span class="badge text-bg-light"><?= count($cancelados) ?></span></summary>
-  <p class="small text-secondary mt-2 mb-2">Cancelados ficam registrados no <a href="fluxo.php">Fluxo de caixa</a> só como controle: o valor deles não entra nas somas.</p>
-  <ul class="list-unstyled mb-0">
-  <?php foreach (array_slice($cancelados, 0, 40) as $c): $dvl = $devolvidos[$c['id']] ?? 0; ?>
-    <li class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 border-bottom">
-      <div><b><?= e($c['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$c['id'] ?></small> · <?= brl($c['valor']) ?>
-        <div class="small text-secondary">Cancelado <?= $c['cancelado_em'] ? e(date('d/m/Y H:i', strtotime((string)$c['cancelado_em']))) : '' ?> por <?= e($c['cancelado_por'] === 'Cliente' ? 'a cliente' : 'você') ?><?= (string)$c['cancel_motivo'] !== '' ? ' · motivo: ' . e($c['cancel_motivo']) : '' ?>
-          <?php if ($c['pago'] > 0): ?> · pago <?= brl($c['pago']) ?> (<?= $dvl > 0 ? 'devolvido' : 'mantido como entrada' ?>)<?php endif; ?></div></div>
-      <form method="post" onsubmit="return confirm('Reabrir este pedido como Novo? Os pagamentos dele voltam a contar no caixa.')"><?= csrf_field() ?><input type="hidden" name="acao" value="reabrir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reabrir pedido</button></form>
-    </li>
-  <?php endforeach; ?>
-  </ul>
-</details>
-<?php endif; ?>
+<p class="small text-secondary mt-2 mb-0"><i class="bi bi-x-circle" aria-hidden="true"></i> Os pedidos cancelados ficam em <a href="cancelados.php">Cancelados</a>, no menu<?= $cancelados ? ' (' . count($cancelados) . ')' : '' ?>.</p>
 
 <?php modal_head('mCancel', 'Cancelar pedido', 'Cancelar pedido', 'cancelar'); ?>
   <p class="mb-2" id="cInfo"></p>
@@ -488,44 +491,96 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
       <label class="form-label" for="rResp">Sua resposta para a cliente</label><textarea class="form-control" id="rResp" name="resposta" rows="3" maxlength="300" placeholder="Ex.: A arte já foi impressa, por isso não consigo cancelar. Vamos conversar pelo WhatsApp?"></textarea></div>
     <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button class="btn btn-primary">Recusar o cancelamento</button></div>
   </form></div></div>
-<?php modal_head('mPed', 'Novo pedido', 'Editar pedido'); ?>
-  <div class="mb-3"><label class="form-label" id="oCliLb">Cliente</label>
-    <input type="hidden" id="oCli" name="cliente_nome">
-    <button type="button" class="sel-campo" id="oCliBtn" aria-labelledby="oCliLb oCliTxt"><span id="oCliAv"></span><span class="sel-txt" id="oCliTxt"></span><i class="bi bi-search text-secondary" aria-hidden="true"></i></button></div>
-  <h3 class="fs-6 fw-bold">Produtos do pedido <span class="text-secondary fw-normal">(opcional)</span></h3>
-  <p class="form-text mt-0">Os produtos do estoque escolhidos aqui saem do estoque quando o pedido for entregue.</p>
-  <div id="pedRows"></div>
-  <div class="d-flex flex-wrap gap-2 mb-3">
-    <button type="button" class="btn btn-outline-primary" id="addPedProd"><i class="bi bi-grid" aria-hidden="true"></i> Escolher produtos</button>
-    <button type="button" class="btn btn-outline-secondary" id="addPedItem"><i class="bi bi-plus-lg" aria-hidden="true"></i> Item avulso</button>
-  </div>
-  <div class="mb-3"><label class="form-label" for="oDesc">O que será personalizado (nome, cor, tema…)</label><textarea class="form-control" id="oDesc" name="descricao" rows="3"></textarea></div>
-  <div class="mb-3"><label class="form-label" for="oArte">Arte / foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
-    <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
-    <div class="form-text" id="arteAtual" hidden>Este pedido já tem uma arte. Enviar outra substitui a atual.
-      <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
-  <div class="mb-3"><label class="form-label" for="oArteVis">Como a cliente vê a arte no “Acompanhar pedido”</label>
-    <select class="form-select" id="oArteVis" name="arte_visao" aria-describedby="oArteVisAj"><?php foreach (LOJA_VISOES as $k => $x): ?><option value="<?= e($k) ?>"><?= e($x) ?></option><?php endforeach; ?></select>
-    <div class="form-text" id="oArteVisAj">Se o arquivo for <b>só a arte</b>, escolha o produto e a cliente vê em 3D, podendo girar. Se for a <b>foto do produto já com a arte</b>, escolha “Só a imagem”: ela vê a foto como está, sem 3D.</div></div>
-  <div class="mb-3"><label class="form-label" for="oArteSt">Status da arte</label>
-    <select class="form-select" id="oArteSt" name="arte_status" aria-describedby="oArteStAj"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select>
-    <div class="form-text" id="oArteStAj">Com <b>Enviada</b> a cliente passa a ver a arte no acompanhamento e recebe o aviso para aprovar (se ativou os avisos). A cliente também pode aprovar por lá.</div></div>
-  <div class="mb-3"><label class="form-label" for="oEnt">Data de entrega</label><input class="form-control" id="oEnt" name="data_entrega" type="date"></div>
-  <div class="row g-3 mb-1">
-    <div class="col-12 col-sm-4"><label class="form-label" for="pValor">Subtotal (R$)</label><input class="form-control" id="pValor" name="subtotal" type="number" min="0" step="0.01" value="0" inputmode="decimal"></div>
-    <div class="col-12 col-sm-8"><label class="form-label" for="pDesc">Desconto</label>
-      <div class="input-group"><input class="form-control" id="pDesc" name="desconto_valor" type="number" min="0" step="0.01" placeholder="0" inputmode="decimal" aria-describedby="hDesc">
-        <select class="form-select flex-grow-0" style="width:5.5rem" name="desconto_tipo" id="pDescTipo" aria-label="Tipo do desconto"><option value="R$">R$</option><option value="%">%</option></select></div></div>
-  </div>
-  <div class="d-flex justify-content-between align-items-baseline border rounded-3 px-3 py-2 mb-3" style="background:var(--bg2)">
-    <span class="fw-bold">Total do pedido <small class="text-secondary fw-normal" id="hDesc"></small></span><span class="fs-4 fw-bold" id="pTotal" aria-live="polite">R$ 0,00</span>
-  </div>
-  <div class="mb-3"><label class="form-label" for="oCusto">Custo adicional (insumos, arte…) <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="oCusto" name="custo_extra" type="number" min="0" step="0.01" value="0" aria-describedby="hCusto"><div class="form-text" id="hCusto">Entra no cálculo do lucro quando o pedido for entregue.</div></div>
-  <div class="row g-3" id="grpSinal">
-    <div class="col-6"><label class="form-label" for="oSinal">Sinal / entrada (R$)</label><input class="form-control" id="oSinal" name="sinal" type="number" min="0" step="0.01" value="0"></div>
-    <div class="col-6"><label class="form-label" for="oFormaS">Forma do sinal</label><select class="form-select" id="oFormaS" name="forma_sinal"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
-  </div>
-<?php modal_foot(); modal_head('mPag', 'Receber pagamento', 'Receber pagamento', 'pagar'); ?>
+<div class="modal fade" id="mPed" tabindex="-1" aria-labelledby="mPedT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl modal-fullscreen-lg-down">
+  <form method="post" class="modal-content ped-form" enctype="multipart/form-data">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="salvar"><input type="hidden" name="id" value="">
+    <div class="modal-header align-items-start"><div><h2 class="modal-title fs-4" id="mPedT">Novo pedido</h2><p class="text-secondary small mb-0" id="mPedSub">Pedido feito no balcão ou pelo WhatsApp, com todas as informações.</p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body">
+      <div class="ped-selos" id="pSelos" hidden></div>
+      <div class="alert alert-info" id="pAvisoEntregue" hidden><i class="bi bi-info-circle" aria-hidden="true"></i> Este pedido já foi <b>entregue</b>: aqui é só para consulta. Para alterar, mude o status de volta no cartão (ícone de setas).</div>
+      <fieldset id="pCampos">
+      <section class="ped-secao"><h3><span class="num">1</span> Cliente</h3>
+        <div class="mb-3"><label class="form-label visually-hidden" id="oCliLb">Cliente</label>
+          <input type="hidden" id="oCli" name="cliente_nome">
+          <button type="button" class="sel-campo" id="oCliBtn" aria-labelledby="oCliLb oCliTxt"><span id="oCliAv"></span><span class="sel-txt" id="oCliTxt"></span><i class="bi bi-search text-secondary" aria-hidden="true"></i></button></div>
+        <div class="row g-3 mb-2">
+          <div class="col-12 col-md-6"><label class="form-label" for="oTel">Telefone / WhatsApp <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="oTel" name="telefone_contato" type="tel" inputmode="tel" maxlength="30" placeholder="(98) 91234-5678"></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="oEmail">E-mail <span class="text-secondary fw-normal">(opcional · o Mercado Pago pede para gerar o Pix)</span></label><input class="form-control" id="oEmail" name="email_contato" type="email" maxlength="120" placeholder="cliente@exemplo.com"></div>
+        </div>
+      </section>
+      <section class="ped-secao"><h3><span class="num">2</span> Itens do pedido
+          <span class="acoes-secao"><button type="button" class="btn-mini primario" id="addPedProd"><i class="bi bi-grid" aria-hidden="true"></i> Escolher produtos</button><button type="button" class="btn-mini" id="addPedItem"><i class="bi bi-plus-lg" aria-hidden="true"></i> Item avulso</button></span></h3>
+        <div id="pedRows"></div>
+        <div class="ped-vazio" id="pedVazio">Nenhum item ainda. Toque em <b>Escolher produtos</b> (pelas miniaturas) ou adicione um <b>item avulso</b>.</div>
+        <p class="form-text mt-0">Os produtos do estoque saem do estoque quando o pedido for entregue.</p>
+      </section>
+      <section class="ped-secao"><h3><span class="num">3</span> Personalização e arte <span class="acoes-secao" id="pSeloArte"></span></h3>
+        <div class="arte-atual-box" id="arteAtualBox" hidden><img id="arteAtualImg" class="arte-thumb" alt="Arte atual do pedido"><div class="small text-secondary">Arte atual do pedido.</div></div>
+        <div class="mb-3"><label class="form-label" for="oDesc">Como a cliente quer a personalização</label><textarea class="form-control" id="oDesc" name="descricao" rows="3" placeholder="Ex.: foto do casal na frente, frase atrás, nome em dourado…"></textarea></div>
+        <div class="row g-3">
+          <div class="col-12 col-md-6"><label class="form-label" for="oArte">Arte / foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
+            <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
+            <div class="form-text" id="arteAtual" hidden>Enviar outra substitui a atual.
+              <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="oArteSt">Status da arte</label>
+            <select class="form-select" id="oArteSt" name="arte_status" aria-describedby="oArteStAj"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select>
+            <div class="form-text" id="oArteStAj">Com <b>Enviada</b> a cliente vê a arte no acompanhamento e pode aprovar.</div></div>
+          <div class="col-12"><label class="form-label" for="oArteVis">Como a cliente vê a arte no “Acompanhar pedido”</label>
+            <select class="form-select" id="oArteVis" name="arte_visao" aria-describedby="oArteVisAj"><?php foreach (LOJA_VISOES as $k => $x): ?><option value="<?= e($k) ?>"><?= e($x) ?></option><?php endforeach; ?></select>
+            <div class="form-text" id="oArteVisAj">Se o arquivo for <b>só a arte</b>, escolha o produto e ela vê em 3D. Se for a <b>foto do produto já com a arte</b>, escolha “Só a imagem”.</div></div>
+        </div>
+      </section>
+      <section class="ped-secao"><h3><span class="num">4</span> Entrega e prazo</h3>
+        <input type="hidden" name="entrega_tipo" id="oEntTipo">
+        <div class="row g-3">
+          <div class="col-12 col-md-6"><div class="form-label" id="oEntLb">Como a cliente recebe</div>
+            <div role="radiogroup" aria-labelledby="oEntLb" class="d-grid gap-2">
+              <label class="ped-op"><input type="radio" name="ent_r" value="Retirada"><span><b><i class="bi bi-shop" aria-hidden="true"></i> Retirada na loja</b><small>A cliente busca quando ficar pronto</small></span></label>
+              <label class="ped-op"><input type="radio" name="ent_r" value="Delivery"><span><b><i class="bi bi-truck" aria-hidden="true"></i> Entrega (delivery)</b><small>Entrega no endereço da cliente</small></span></label>
+              <label class="ped-op"><input type="radio" name="ent_r" value=""><span><b>A combinar</b><small>Ainda não foi decidido</small></span></label>
+            </div></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="oEnt">Data / prazo de entrega</label><input class="form-control mb-3" id="oEnt" name="data_entrega" type="date">
+            <div id="oEndBox" hidden><label class="form-label" for="oEnd">Endereço de entrega</label><textarea class="form-control" id="oEnd" name="endereco_entrega" rows="3" maxlength="400" placeholder="Rua, número, bairro e ponto de referência"></textarea></div></div>
+        </div>
+      </section>
+      <section class="ped-secao"><h3><span class="num">5</span> Valores e pagamento</h3>
+        <div class="row g-3 mb-3">
+          <div class="col-6 col-md-4"><label class="form-label" for="pValor">Subtotal (R$)</label><input class="form-control" id="pValor" name="subtotal" type="number" min="0" step="0.01" value="0" inputmode="decimal" aria-describedby="hSub"><div class="form-text" id="hSub">Soma dos itens. Pode ajustar à mão.</div></div>
+          <div class="col-6 col-md-4"><label class="form-label" for="pDesc">Desconto</label>
+            <div class="input-group"><input class="form-control" id="pDesc" name="desconto_valor" type="number" min="0" step="0.01" placeholder="0" inputmode="decimal" aria-describedby="hDesc">
+              <select class="form-select flex-grow-0" style="width:4.8rem" name="desconto_tipo" id="pDescTipo" aria-label="Tipo do desconto"><option value="R$">R$</option><option value="%">%</option></select></div></div>
+          <div class="col-12 col-md-4"><label class="form-label" for="oCusto">Custo adicional <span class="text-secondary fw-normal">(insumos, arte…)</span></label><input class="form-control" id="oCusto" name="custo_extra" type="number" min="0" step="0.01" value="0" aria-describedby="hCusto"><div class="form-text" id="hCusto">Entra no lucro quando o pedido for entregue.</div></div>
+        </div>
+        <div class="row g-3 mb-3" id="grpSinal">
+          <div class="col-6"><label class="form-label" for="oSinal">Valor já pago / entrada (R$)</label><input class="form-control" id="oSinal" name="sinal" type="number" min="0" step="0.01" value="0"></div>
+          <div class="col-6"><label class="form-label" for="oFormaS">Forma da entrada</label><select class="form-select" id="oFormaS" name="forma_sinal"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
+        </div>
+        <div class="valores-box" aria-live="polite">
+          <div class="linha"><span>Subtotal dos itens</span><span id="vSub">R$ 0,00</span></div>
+          <div class="linha" id="vDescL" hidden><span>Desconto <small class="text-secondary" id="hDesc"></small></span><span id="vDesc"></span></div>
+          <div class="linha total"><span>Total do pedido</span><span id="pTotal">R$ 0,00</span></div>
+          <div class="linha"><span>Já pago</span><span id="vPago">R$ 0,00</span></div>
+          <div class="linha"><span>Falta pagar</span><span id="vFalta"></span></div>
+        </div>
+      </section>
+      </fieldset>
+      <section class="ped-secao" id="secAcoes" hidden><h3><span class="num">6</span> Pagamento e ações</h3>
+        <p class="small text-secondary">Para cobrar pelo Pix, envie o <b>link de pagamento</b>: a cliente abre, vê o pedido e paga na hora. O pagamento entra aqui sozinho.</p>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <button type="button" class="btn btn-primary" data-acao-ped="mLink"><i class="bi bi-link-45deg" aria-hidden="true"></i> Link de pagamento (Pix)</button>
+          <button type="button" class="btn btn-outline-primary" data-acao-ped="mPag"><i class="bi bi-cash-coin" aria-hidden="true"></i> Receber pagamento</button>
+          <button type="button" class="btn btn-outline-primary" data-acao-ped="mPags"><i class="bi bi-receipt" aria-hidden="true"></i> Pagamentos e comprovantes</button>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn-mini perigo" data-acao-ped="mCancel"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancelar pedido</button>
+          <button type="button" class="btn-mini perigo" data-acao-ped="mDel"><i class="bi bi-trash" aria-hidden="true"></i> Excluir pedido</button>
+        </div>
+      </section>
+    </div>
+    <div class="modal-footer ped-rodape"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><span class="total-rodape">Total <b id="pTotalRod">R$ 0,00</b></span><button class="btn btn-primary" id="pSalvar">Salvar pedido</button></div>
+  </form>
+</div></div>
+<?php modal_head('mPag', 'Receber pagamento', 'Receber pagamento', 'pagar'); ?>
   <div class="mb-3"><label class="form-label" for="gValor">Valor recebido (R$)</label><input class="form-control" id="gValor" name="valor" type="number" min="0.01" step="0.01" required></div>
   <div class="row g-3">
     <div class="col-6"><label class="form-label" for="gForma">Forma</label><select class="form-select" id="gForma" name="forma"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
@@ -535,6 +590,23 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
 <div class="modal fade" id="mPags" tabindex="-1" aria-labelledby="mPagsT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
   <div class="modal-header"><h2 class="modal-title fs-5" id="mPagsT">Pagamentos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
   <div class="modal-body" id="pagsLista"></div>
+</div></div></div>
+<div class="modal fade" id="mLink" tabindex="-1" aria-labelledby="mLinkT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down"><div class="modal-content">
+  <div class="modal-header align-items-start"><div><h2 class="modal-title fs-5" id="mLinkT">Link de pagamento</h2><p class="small text-secondary mb-0" id="mLinkSub"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body">
+    <p class="small">Envie este link para a cliente. Ela abre, confere o pedido e <?= $pixLigado ? 'gera o Pix na hora. Quando ela pagar, o pagamento entra sozinho no pedido, com comprovante.' : 'vê a chave Pix da loja para pagar e mandar o comprovante. <b>O Pix automático está desligado</b>: ligue em Minha loja → Pagamento para o pagamento entrar sozinho.' ?></p>
+    <div class="valores-box mb-3"><div class="linha total"><span>Valor a cobrar</span><span id="lkFalta"></span></div></div>
+    <label class="form-label" for="lkUrl">Link do pedido</label>
+    <div class="input-group mb-3"><input class="form-control" id="lkUrl" readonly><button type="button" class="btn btn-primary" id="lkCopiar"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar</button></div>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <a class="btn btn-success" id="lkWa" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> Enviar no WhatsApp</a>
+      <button type="button" class="btn btn-outline-primary" id="lkShare" hidden><i class="bi bi-share" aria-hidden="true"></i> Compartilhar</button>
+      <a class="btn btn-outline-secondary" id="lkAbrir" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Abrir a página</a>
+    </div>
+    <div class="form-text mb-3" id="lkSemTel" hidden>Este pedido não tem telefone: o WhatsApp abre para você escolher o contato.</div>
+    <h3 class="fs-6">Situação do pagamento</h3>
+    <div class="aviso-item" id="lkSit" style="cursor:default"></div>
+  </div>
 </div></div></div>
 <div class="modal fade" id="mArte" tabindex="-1" aria-labelledby="mArteT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
   <div class="modal-header"><h2 class="modal-title fs-5" id="mArteT">Arte</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
@@ -582,41 +654,51 @@ const CLIS = <?= json_encode($clientes, JSON_UNESCAPED_UNICODE) ?>;
 const pRows = document.getElementById('pedRows'), pv = document.getElementById('pValor');
 const pDesc = document.getElementById('pDesc'), pTipo = document.getElementById('pDescTipo'), pTotal = document.getElementById('pTotal'), hDesc = document.getElementById('hDesc');
 const fmt = v => Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
-let auto = true;   // enquanto o subtotal não for editado à mão, ele acompanha a soma dos itens
+let pagoAtual = 0;   // já pago no pedido aberto (para mostrar o que falta)
 function somarItens() {
   let s = 0;
   pRows.querySelectorAll('.item').forEach(r => { s += (+r.querySelector('[name="q[]"]').value || 0) * (+r.querySelector('[name="v[]"]').value || 0); });
-  return s;
+  return Math.round(s * 100) / 100;
 }
 function descontoReais(sub) {
   const d = Math.max(0, +pDesc.value || 0);
   return Math.min(sub, pTipo.value === '%' ? sub * Math.min(d, 100) / 100 : d);
 }
 function totalizar() {
-  const sub = Math.max(0, +pv.value || 0), d = descontoReais(sub);
-  pTotal.textContent = fmt(sub - d);
-  hDesc.textContent = d > 0 ? '(desconto de ' + fmt(d) + ')' : '';
+  const sub = Math.max(0, +pv.value || 0), d = descontoReais(sub), tot = sub - d, falta = tot - pagoAtual;
+  pTotal.textContent = fmt(tot); document.getElementById('pTotalRod').textContent = fmt(tot);
+  document.getElementById('vSub').textContent = fmt(sub);
+  document.getElementById('vDescL').hidden = d <= 0; document.getElementById('vDesc').textContent = '− ' + fmt(d);
+  hDesc.textContent = pTipo.value === '%' && d > 0 ? '(' + (+pDesc.value) + '%)' : '';
+  document.getElementById('vPago').textContent = fmt(pagoAtual);
+  const vf = document.getElementById('vFalta');
+  vf.className = falta > 0.004 || falta < -0.004 ? 'falta' : 'pago-ok'; vf.textContent = falta > 0.004 ? fmt(falta) : (falta < -0.004 ? 'Pago a mais: ' + fmt(-falta) + ' (acertar com a cliente)' : (tot > 0 ? 'Nada, está tudo pago ✓' : '—'));
+  pRows.querySelectorAll('.item').forEach(r => { r.querySelector('.subtotal').textContent = fmt((+r.querySelector('[name="q[]"]').value || 0) * (+r.querySelector('[name="v[]"]').value || 0)); });
+  document.getElementById('pedVazio').hidden = pRows.children.length > 0;
 }
-function recalcular() { if (auto && pRows.children.length) pv.value = somarItens().toFixed(2); totalizar(); }
+// Mexeu nos itens (adicionou, tirou, mudou quantidade ou valor): o subtotal volta a ser a soma dos itens.
+// (Antes, ao editar um pedido, o total ficava parado.)
+function recalcular() { if (pRows.children.length) pv.value = somarItens().toFixed(2); totalizar(); }
 function addItem(d = {}) {
-  const el = document.createElement('div'); el.className = 'row g-2 border rounded-3 p-2 mb-2 mx-0 item';
-  el.innerHTML = '<input type="hidden" name="p[]">' +
-    '<div class="col-12 d-flex align-items-center gap-2"><span class="thumb"></span><div class="flex-grow-1 min-w-0"><input class="form-control" name="d[]" placeholder="Descrição do item" aria-label="Descrição do item" maxlength="200"><div class="form-text est mt-0"></div></div></div>' +
-    '<div class="col-5"><input class="form-control" name="q[]" type="number" min="1" value="1" aria-label="Quantidade"></div>' +
-    '<div class="col-5"><input class="form-control" name="v[]" type="number" min="0" step="0.01" placeholder="Valor unit." aria-label="Valor unitário"></div>' +
-    '<div class="col-2 d-flex justify-content-end"><button type="button" class="btn btn-icon" aria-label="Remover item"><i class="bi bi-trash" aria-hidden="true"></i></button></div>';
+  const el = document.createElement('div'); el.className = 'item-ped item';
+  el.innerHTML = '<input type="hidden" name="p[]"><span class="thumb"></span>' +
+    '<span class="info"><input class="form-control form-control-sm" name="d[]" placeholder="Descrição do item" aria-label="Descrição do item" maxlength="200"><small class="est"></small></span>' +
+    '<span class="controles"><span class="qtd-ctrl"><button type="button" data-q="-1" aria-label="Diminuir quantidade">−</button><input name="q[]" type="number" min="1" value="1" inputmode="numeric" aria-label="Quantidade"><button type="button" data-q="1" aria-label="Aumentar quantidade">+</button></span>' +
+    '<label class="valor-unit">R$ <input name="v[]" type="number" min="0" step="0.01" placeholder="0,00" inputmode="decimal" aria-label="Valor unitário"></label>' +
+    '<span class="subtotal" aria-label="Subtotal do item"></span><button type="button" class="btn btn-icon" data-rm aria-label="Remover item"><i class="bi bi-trash" aria-hidden="true"></i></button></span>';
   const prod = PROD.find(x => x.id == d.produto_id) || null;
   el.querySelector('[name="p[]"]').value = prod ? prod.id : '';
-  el.querySelector('.thumb').innerHTML = prod ? RainhaSel.miniProduto(prod, 48) : '<span class="pt pt-vazio" style="width:48px;height:48px" title="Item avulso"><i class="bi bi-pencil-square"></i></span>';
-  el.querySelector('.est').textContent = prod ? 'Do estoque · em estoque agora: ' + prod.estoque : 'Item avulso (não sai do estoque)';
+  el.querySelector('.thumb').innerHTML = prod ? RainhaSel.miniProduto(prod, 52) : '<span class="pt pt-vazio" style="width:52px;height:52px" title="Item avulso"><i class="bi bi-gift"></i></span>';
+  el.querySelector('.est').textContent = prod ? 'Estoque: ' + prod.estoque + ' · preço da loja ' + fmt(prod.valor_venda) : 'Item avulso (não sai do estoque)';
   el.querySelector('[name="d[]"]').value = d.descricao ?? '';
   el.querySelector('[name="q[]"]').value = d.quantidade ?? 1;
   el.querySelector('[name="v[]"]').value = d.valor_unit ?? '';
-  el.querySelector('button').onclick = () => { el.remove(); recalcular(); };
+  el.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { const q = el.querySelector('[name="q[]"]'); q.value = Math.max(1, (+q.value || 1) + +b.dataset.q); recalcular(); });
+  el.querySelector('[data-rm]').onclick = () => { el.remove(); recalcular(); };
   el.oninput = recalcular;
   pRows.appendChild(el);
 }
-function montarItens(itens) { pRows.innerHTML = ''; (itens || []).forEach(addItem); recalcular(); }
+function montarItens(itens) { pRows.innerHTML = ''; (itens || []).forEach(addItem); totalizar(); }   // ao abrir, mantém o valor salvo
 function qtdDoProduto(id) { let n = 0; pRows.querySelectorAll('.item').forEach(r => { if (r.querySelector('[name="p[]"]').value == id) n += +r.querySelector('[name="q[]"]').value || 0; }); return n; }
 function adicionarProduto(p) {   // tocar de novo no mesmo produto soma 1 na quantidade
   const linha = [...pRows.querySelectorAll('.item')].find(r => r.querySelector('[name="p[]"]').value == p.id);
@@ -626,20 +708,47 @@ function adicionarProduto(p) {   // tocar de novo no mesmo produto soma 1 na qua
 }
 const modalPed = document.getElementById('mPed'), hostPed = modalPed.querySelector('.modal-content');
 document.getElementById('addPedProd').onclick = () => RainhaSel.escolherProdutos(hostPed, PROD, {qtd: qtdDoProduto, adicionar: adicionarProduto, avulso: () => { addItem(); recalcular(); }});
-document.getElementById('addPedItem').onclick = () => { addItem(); recalcular(); };
-pv.oninput = () => { auto = false; totalizar(); };
+document.getElementById('addPedItem').onclick = () => { addItem(); recalcular(); pRows.lastElementChild.querySelector('[name="d[]"]').focus(); };
+pv.oninput = totalizar;
 pDesc.oninput = totalizar; pTipo.onchange = totalizar;
+// Entrega: os botões de escolha preenchem o campo escondido entrega_tipo
+const oEntTipo = document.getElementById('oEntTipo');
+function mostrarEntrega() {
+  const v = oEntTipo.value;
+  modalPed.querySelectorAll('[name="ent_r"]').forEach(r => { r.checked = r.value === v; });
+  document.getElementById('oEndBox').hidden = v !== 'Delivery';
+}
+modalPed.querySelectorAll('[name="ent_r"]').forEach(r => r.onchange = () => { oEntTipo.value = r.value; mostrarEntrega(); });
 // Cliente: campo que abre a busca com miniaturas
 const oCli = document.getElementById('oCli'), oCliBtn = document.getElementById('oCliBtn');
 function mostrarCliente() {
   const nome = oCli.value.trim(), c = CLIS.find(x => x.nome.toLowerCase() === nome.toLowerCase());
-  document.getElementById('oCliAv').innerHTML = nome ? RainhaSel.avatar(c || {nome, id: 0}, 40) : '<span class="av av-ini" style="width:40px;height:40px;--h:330"><i class="bi bi-person"></i></span>';
-  document.getElementById('oCliTxt').innerHTML = nome ? '<b></b><small></small>' : '<span class="vazio">Buscar cliente…</span>';
+  document.getElementById('oCliAv').innerHTML = nome ? RainhaSel.avatar(c || {nome, id: 0}, 44) : '<span class="av av-ini" style="width:44px;height:44px;--h:330"><i class="bi bi-person"></i></span>';
+  document.getElementById('oCliTxt').innerHTML = nome ? '<b></b><small></small>' : '<span class="vazio">Buscar cliente pelo nome ou telefone…</span>';
   if (nome) { document.querySelector('#oCliTxt b').textContent = nome; document.querySelector('#oCliTxt small').textContent = c ? (c.telefone || 'Cliente cadastrado') : 'Sem cadastro'; }
 }
-oCliBtn.onclick = () => RainhaSel.escolherCliente(hostPed, CLIS, oCli.value, c => { oCli.value = c.nome; mostrarCliente(); });
-modalPed.querySelector('form').addEventListener('submit', ev => { if (!oCli.value.trim()) { ev.preventDefault(); oCliBtn.click(); } });
+oCliBtn.onclick = () => RainhaSel.escolherCliente(hostPed, CLIS, oCli.value, c => {
+  oCli.value = c.nome; mostrarCliente();
+  const t = document.getElementById('oTel'); if (!t.value && c.telefone) t.value = c.telefone;
+});
+modalPed.querySelector('form').addEventListener('submit', ev => {
+  if (!oCli.value.trim()) { ev.preventDefault(); oCliBtn.click(); return; }
+  const em = document.getElementById('oEmail'); if (em.value && !em.checkValidity()) { ev.preventDefault(); em.reportValidity(); }
+});
 const CSRF = '<?= csrf() ?>';
+document.getElementById('mLink').addEventListener('show.bs.modal', ev => {   // link de pagamento: copiar, WhatsApp e situação do Pix
+  const d = JSON.parse(ev.relatedTarget.dataset.json), $ = id => document.getElementById(id);
+  $('mLinkSub').textContent = 'Pedido nº ' + d.id + ' · ' + d.cliente;
+  $('lkFalta').textContent = fmt(d.falta); $('lkUrl').value = d.link; $('lkWa').href = d.wa; $('lkAbrir').href = d.link; $('lkSemTel').hidden = !!d.tel;
+  const sh = $('lkShare'); sh.hidden = !navigator.share; sh.onclick = () => navigator.share({title: 'Pagamento do pedido nº ' + d.id, url: d.link}).catch(() => {});
+  $('lkCopiar').onclick = async () => { try { await navigator.clipboard.writeText(d.link); } catch (e) { $('lkUrl').select(); try { document.execCommand('copy'); } catch (e2) {} } $('lkCopiar').innerHTML = '<i class="bi bi-check-lg" aria-hidden="true"></i> Copiado'; setTimeout(() => { $('lkCopiar').innerHTML = '<i class="bi bi-clipboard" aria-hidden="true"></i> Copiar'; }, 2000); };
+  const px = d.pix, box = $('lkSit');
+  const linha = (ico, cor, t, sub) => { box.className = 'aviso-item ' + cor; box.innerHTML = '<i class="bi bi-' + ico + ' ico" aria-hidden="true"></i><span><b></b><span></span></span>'; box.querySelector('b').textContent = t; box.querySelector('span span').textContent = sub; };
+  if (!px) linha('hourglass', 'ouro', 'Nenhum Pix gerado ainda', 'Quando a cliente abrir o link e gerar o Pix, a situação aparece aqui e no cartão do pedido.');
+  else if (px.status === 'Aguardando') linha('qr-code', 'ouro', 'Pix de ' + fmt(px.valor) + ' aguardando pagamento', 'Gerado em ' + px.criado + (px.expira ? ', vale até ' + px.expira : '') + '. O sistema confere sozinho e o pedido atualiza quando cair.');
+  else if (px.status === 'Pago') linha('check-circle-fill', '', 'Último Pix pago', 'O pedido ainda tem ' + fmt(d.falta) + ' a pagar (o valor mudou depois). O link já cobra o que falta.');
+  else linha('info-circle', '', 'Último Pix: ' + px.status.toLowerCase(), 'Gerado em ' + px.criado + '. Se a cliente abrir o link de novo, um novo Pix é gerado com o valor certo.');
+});
 document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
   document.getElementById('mArteT').textContent = ev.relatedTarget.dataset.titulo;
@@ -671,12 +780,46 @@ document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   });
 });
 document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
-  const editando = !!(ev.relatedTarget && ev.relatedTarget.dataset.json);
-  auto = !editando;
-  document.getElementById('grpSinal').hidden = editando; // sinal só na criação; depois use "Receber pagamento"
-  const dj = editando ? JSON.parse(ev.relatedTarget.dataset.json) : {};
+  const rt = ev.relatedTarget, editando = !!(rt && rt.dataset.json);
+  const dj = editando ? JSON.parse(rt.dataset.json) : {};
+  const f = modalPed.querySelector('form');
+  if (!editando) { f.reset(); f.querySelectorAll('input[type=hidden]').forEach(i => { if (!['csrf', 'acao'].includes(i.name)) i.value = ''; }); }   // campo escondido não volta sozinho com reset(): sem isto, "Novo" depois de "Editar" alterava o pedido anterior
+  pagoAtual = +dj.pago || 0;
+  const entregue = dj.status === 'Entregue';
+  document.getElementById('grpSinal').hidden = editando;   // entrada só na criação; depois use "Receber pagamento"
   document.getElementById('arteAtual').hidden = !dj.arte_arquivo;
-  setTimeout(() => { montarItens(dj.itens); mostrarCliente(); totalizar(); });   // depois do preenchimento padrão dos campos
+  const ab = document.getElementById('arteAtualBox'); ab.hidden = !dj.arte_arquivo;
+  if (dj.arte_arquivo) document.getElementById('arteAtualImg').src = 'arte.php?id=' + dj.id + '&mini=1&v=' + String(dj.arte_arquivo).slice(0, 8);
+  document.getElementById('pCampos').disabled = entregue;
+  document.getElementById('pAvisoEntregue').hidden = !entregue;
+  document.getElementById('pSalvar').hidden = entregue;
+  // selos do topo e ações (só ao ver/editar)
+  const selos = document.getElementById('pSelos'); selos.hidden = !editando; selos.innerHTML = '';
+  if (editando) {
+    const cls = {'Novo': 'st-c1', 'Em produção': 'st-c2', 'Pronto': 'st-c3', 'Aguardando retirada': 'st-c4', 'Saiu para entrega': 'st-c5', 'Entregue': 'st-c6'}[dj.status] || '';
+    const add = (t, c) => { const sp = document.createElement('span'); sp.className = c; sp.textContent = t; selos.append(sp); };
+    add(dj.status, 'selo selo-status ' + cls);
+    if (dj.origem === 'Site') add('Site', 'selo selo-site');
+    if (dj.cancel_pedido_em) add('Cancelamento solicitado', 'selo selo-cancel');
+    add('Feito em ' + String(dj.criado_em || '').slice(0, 10).split('-').reverse().join('/') + ' · Origem: ' + (dj.origem === 'Site' ? 'Loja online' : 'Balcão / WhatsApp'), 'origem');
+  }
+  const acoes = document.getElementById('secAcoes'); acoes.hidden = !editando;
+  if (editando) {
+    const card = document.getElementById('ped-' + dj.id);
+    acoes.querySelectorAll('[data-acao-ped]').forEach(b => {
+      const alvo = b.dataset.acaoPed, orig = card && card.querySelector(`[data-bs-target="#${alvo}"]`);
+      b.hidden = !orig;
+      if (orig) { b.dataset.json = orig.dataset.json; b.setAttribute('data-bs-toggle', 'modal'); b.setAttribute('data-bs-target', '#' + alvo); }
+    });
+  }
+  setTimeout(() => {   // depois do preenchimento padrão dos campos (assets/app.js)
+    document.getElementById('mPedT').textContent = editando ? 'Pedido nº ' + dj.id + ' · ' + (entregue ? 'Ver' : 'Ver/editar') : 'Novo pedido';
+    document.getElementById('mPedSub').textContent = editando ? 'Todas as informações do pedido num lugar só.' : 'Pedido feito no balcão ou pelo WhatsApp, com todas as informações.';
+    document.getElementById('pSalvar').textContent = editando ? 'Salvar alterações' : 'Salvar pedido';
+    const st = document.getElementById('oArteSt').value;
+    document.getElementById('pSeloArte').innerHTML = st === 'Aprovada' ? '<span class="selo selo-ok">✓ Arte aprovada</span>' : (st === 'Enviada' ? '<span class="selo selo-pend">Arte em conferência</span>' : '<span class="selo selo-neutro">Sem arte</span>');
+    montarItens(dj.itens); mostrarCliente(); mostrarEntrega(); totalizar();
+  });
 });
 </script>
 <script>
