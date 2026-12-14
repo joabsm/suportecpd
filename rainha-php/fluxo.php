@@ -42,17 +42,37 @@ $mov = array_reverse($mov);
 
 page_start('Fluxo de caixa', 'fluxo');
 ?>
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-  <h1 class="mb-0">Fluxo de caixa</h1>
-  <form><select class="form-select" name="p" aria-label="Período" onchange="this.form.submit()">
-    <?php foreach (['mes' => 'Este mês', 'passado' => 'Mês passado', '30' => 'Últimos 30 dias', 'tudo' => 'Tudo'] as $k => $l): ?><option value="<?= $k ?>"<?= $k === $p ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
-  </select></form>
+<?php
+// Gráfico por dia (até 31 dias do período; em períodos longos agrupa por mês)
+$porDia = [];
+foreach ($mov as $x) { if ($x['tipo'] === 'C') continue; $kd = substr((string)$x['dia'], 0, 10); $porDia[$kd]['e'] = ($porDia[$kd]['e'] ?? 0) + ($x['tipo'] === 'E' ? (float)$x['valor'] : 0); $porDia[$kd]['s'] = ($porDia[$kd]['s'] ?? 0) + ($x['tipo'] === 'S' ? (float)$x['valor'] : 0); }
+ksort($porDia);
+$porMes = count($porDia) > 31;
+if ($porMes) { $pm = []; foreach ($porDia as $kd => $v) { $km = substr($kd, 0, 7); $pm[$km]['e'] = ($pm[$km]['e'] ?? 0) + $v['e']; $pm[$km]['s'] = ($pm[$km]['s'] ?? 0) + $v['s']; } $porDia = array_slice($pm, -12, null, true); }
+$maxG = max(1, ...array_map(fn($v) => max($v['e'], $v['s']), array_values($porDia) ?: [['e' => 0, 's' => 0]]));
+?>
+<div class="adm-cab">
+  <div><h1 class="mb-0">Fluxo de caixa</h1><p>Entradas, saídas e o saldo acumulado, sem esconder nada.</p></div>
+  <div class="acoes">
+    <form><select class="form-select" name="p" aria-label="Período" onchange="this.form.submit()">
+      <?php foreach (['mes' => 'Este mês', 'passado' => 'Mês passado', '30' => 'Últimos 30 dias', 'tudo' => 'Tudo'] as $k => $l): ?><option value="<?= $k ?>"<?= $k === $p ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
+    </select></form>
+    <button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir</button>
+  </div>
 </div>
-<div class="row g-3 mb-3">
-  <?php foreach ([['Entradas', brl($ent)], ['Saídas', brl($sai)], ['Saldo do período', ($saldo < 0 ? '− ' : '') . brl(abs($saldo))]] as [$l, $v]): ?>
-    <div class="col-12 col-md-4"><div class="cardx stat"><small><?= $l ?></small><b><?= $v ?></b></div></div>
-  <?php endforeach; ?>
+<div class="totais-linha">
+  <div class="total-chip">Entradas<b class="verde"><?= brl($ent) ?></b></div>
+  <div class="total-chip">Saídas<b class="vermelho"><?= brl($sai) ?></b></div>
+  <div class="total-chip">Saldo do período<b<?= $saldo < 0 ? ' class="vermelho"' : '' ?>><?= ($saldo < 0 ? '− ' : '') . brl(abs($saldo)) ?></b></div>
 </div>
+<?php if ($porDia): ?>
+<section class="cardx mb-3" aria-labelledby="hGrafF"><h2 class="fs-5" id="hGrafF"><i class="bi bi-bar-chart-line" aria-hidden="true"></i> Entradas × Saídas <?= $porMes ? 'por mês' : 'por dia' ?></h2>
+  <div class="grafico" role="img" aria-label="Gráfico de entradas e saídas <?= $porMes ? 'por mês' : 'por dia' ?> no período">
+    <?php foreach ($porDia as $kd => $v): ?><div class="dia"><div class="barras"><div class="barra entrada" style="height:<?= max(2, round($v['e'] / $maxG * 100)) ?>%" title="Entradas <?= e(brl($v['e'])) ?>"></div><div class="barra saida" style="height:<?= max(2, round($v['s'] / $maxG * 100)) ?>%" title="Saídas <?= e(brl($v['s'])) ?>"></div></div><span><?= $porMes ? date('m/y', strtotime($kd . '-01')) : date('d/m', strtotime($kd)) ?></span></div><?php endforeach; ?>
+  </div>
+  <div class="legenda"><span><i style="background:var(--pri)"></i>Entradas</span><span><i style="background:var(--dourado)"></i>Saídas</span></div>
+</section>
+<?php endif; ?>
 <p class="text-secondary small">Entradas = vendas diretas e pagamentos recebidos de pedidos. Valores a receber de pedidos só entram quando forem pagos.</p>
 <?php if ($nCtrl): ?><p class="small mb-3"><span class="badge text-bg-secondary">Controle</span> <?= $nCtrl ?> pedido(s) cancelado(s) ou excluído(s) sem entrega neste período, somando <?= brl($vCtrl) ?> em pedidos. Eles aparecem na lista só para você ter controle e <b>não entram</b> em Entradas, Saídas nem no Saldo.</p><?php endif; ?>
 <div class="tablex"><table class="table table-hover align-middle mb-0 stack">
@@ -60,7 +80,7 @@ page_start('Fluxo de caixa', 'fluxo');
   <tbody>
   <?php foreach (array_slice($mov, 0, 500) as $x): $e = $x['tipo'] === 'E'; $ct = $x['tipo'] === 'C'; ?>
     <?php if ($ct): ?>
-    <tr class="text-secondary" style="background:var(--bg2)"><td data-label="Data"><?= dt($x['dia']) ?></td>
+    <tr class="text-secondary linha-controle"><td data-label="Data"><?= dt($x['dia']) ?></td>
       <td data-label="Tipo"><span class="badge text-bg-secondary" title="Só controle: não entra nas somas">Controle</span></td>
       <td data-label="Descrição"><?= e($x['descr']) ?><?php if ((float)$x['pago'] > 0): ?><div class="small">Pago <?= brl($x['pago']) ?> · <?= $x['devolvido'] ? 'devolvido à cliente (fora do caixa)' : 'valor mantido (continua como entrada)' ?></div><?php endif; ?><?php if ((string)$x['obs'] !== ''): ?><div class="small">Motivo: <?= e($x['obs']) ?></div><?php endif; ?></td>
       <td data-label="Pagamento">—</td>

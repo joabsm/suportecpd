@@ -38,30 +38,71 @@ function config_abas(string $ativa): void {
     foreach ($abas as $f => [$ico, $txt]) echo '<a href="' . $f . '.php"' . ($f === $ativa ? ' class="on" aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span></a>';
     echo '</nav>';
 }
-function nav_html(string $ativo): void {
+function versao_sistema(): string {
+    static $v = null;
+    if ($v === null) $v = is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '';
+    return $v;
+}
+/** Coroa dourada da marca (mesma da loja online). */
+function adm_coroa(string $cls = 'coroa'): string {
+    return '<svg class="' . $cls . '" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 44 L14 20 L26 34 L32 14 L38 34 L50 20 L56 44 Z" fill="#c9a227"/><rect x="8" y="46" width="48" height="7" rx="3" fill="#c9a227"/><circle cx="14" cy="17" r="4" fill="#c9a227"/><circle cx="32" cy="11" r="4.5" fill="#c9a227"/><circle cx="50" cy="17" r="4" fill="#c9a227"/><path d="M32 41c-3.2-3.4-8-1.2-8 2.2 0 3 4.4 5.4 8 7.8 3.6-2.4 8-4.8 8-7.8 0-3.4-4.8-5.6-8-2.2z" fill="#e75480" transform="translate(0,-6) scale(.92) translate(2.8,3)"/></svg>';
+}
+function adm_logo(string $href = 'index.php'): string {
+    return '<a class="adm-logo" href="' . $href . '" aria-label="Rainha dos Personalizados, início do sistema">' . adm_coroa() . '<span><span class="adm-logo-nome">Rainha</span><span class="adm-logo-sub">DOS PERSONALIZADOS</span></span></a>';
+}
+/** Avisos do sino: o que precisa da atenção da Rainha agora. */
+function adm_avisos(): array {
+    static $av = null;
+    if ($av !== null) return $av;
+    global $pdo; $av = [];
+    try {
+        foreach ($pdo->query("SELECT id, cliente_nome FROM pedidos WHERE cancel_pedido_em IS NOT NULL AND status <> 'Cancelado' ORDER BY cancel_pedido_em LIMIT 5") as $r)
+            $av[] = ['ico' => 'exclamation-octagon', 'cor' => 'perigo', 'titulo' => 'Cancelamento solicitado · Pedido nº ' . $r['id'], 'texto' => $r['cliente_nome'] . ' pediu para cancelar. Aceite ou recuse.', 'href' => 'pedidos.php#ped-' . $r['id']];
+    } catch (Throwable) {}
+    if (($n = pedidos_site_novos()) > 0) $av[] = ['ico' => 'shop', 'cor' => 'site', 'titulo' => $n === 1 ? 'Pedido novo do site' : $n . ' pedidos novos do site', 'texto' => 'Confira os detalhes e o valor com a cliente.', 'href' => 'pedidos.php?filtro=site'];
+    try {
+        $nb = (int)$pdo->query('SELECT COUNT(*) FROM produtos WHERE estoque <= 5')->fetchColumn();
+        if ($nb > 0) $av[] = ['ico' => 'box-seam', 'cor' => 'ouro', 'titulo' => $nb === 1 ? '1 produto com estoque baixo' : $nb . ' produtos com estoque baixo', 'texto' => 'Hora de repor o estoque.', 'href' => 'index.php#estoque'];
+    } catch (Throwable) {}
+    return $av;
+}
+function adm_loja_aberta(): ?bool {
+    global $pdo;
+    try { require_once __DIR__ . '/whats.php'; return config_get($pdo, 'loja_ativa', '0') === '1'; } catch (Throwable) { return null; }
+}
+function nav_html(string $ativo, bool $grade = false): void {
     foreach (nav_itens() as $secao => $itens) {
-        echo '<div class="nv-sec">' . e($secao) . '</div>';
+        if (!$grade) echo '<div class="nv-sec">' . e($secao) . '</div>';
         foreach ($itens as $f => [$ico, $txt]) {
             $n = $f === 'pedidos' ? pedidos_site_novos() : 0;
             $nc = $f === 'pedidos' ? pedidos_cancel_pendentes() : 0;
             echo '<a class="nv" href="' . $f . '.php"' . ($f === $ativo ? ' aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span>'
-                . ($nc ? '<span class="badge rounded-pill text-bg-danger ms-auto" title="Cliente pediu cancelamento">' . $nc . '<span class="visually-hidden"> pedido(s) com cancelamento solicitado</span></span>' : '')
-                . ($n ? '<span class="badge rounded-pill text-bg-warning ' . ($nc ? 'ms-1' : 'ms-auto') . '" title="Pedidos novos feitos pelo site">' . $n . '<span class="visually-hidden"> pedido(s) novo(s) do site</span></span>' : '') . '</a>';
+                . ($nc ? '<span class="nv-alerta" title="Cliente pediu cancelamento">' . $nc . '<span class="visually-hidden"> pedido(s) com cancelamento solicitado</span></span>' : '')
+                . ($n ? '<span class="nv-alerta site' . ($nc ? ' ms-1' : '') . '" title="Pedidos novos feitos pelo site">' . $n . '<span class="visually-hidden"> pedido(s) novo(s) do site</span></span>' : '') . '</a>';
         }
     }
-    echo '<button type="button" class="nv border-0 bg-transparent w-100" data-instalar hidden><i class="bi bi-phone" aria-hidden="true"></i><span>Instalar aplicativo</span></button>';
-    $v = is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '';
-    if ($v !== '') echo '<div class="small px-3 pt-2" style="color:var(--mut,#7a6670)">Versão ' . e($v) . '</div>';
-    echo '<form method="post" action="logout.php" class="mt-2">' . csrf_field() . '<button class="nv border-0 bg-transparent w-100"><i class="bi bi-box-arrow-right" aria-hidden="true"></i><span>Sair</span></button></form>';
+}
+function nav_rodape(): void {
+    $nome = $_SESSION['user']['nome'] ?? 'Rainha';
+    echo '<div class="adm-side-rodape">';
+    echo '<button type="button" class="nv" data-instalar hidden><i class="bi bi-phone" aria-hidden="true"></i><span>Instalar aplicativo</span></button>';
+    echo '<div class="px-2"><b>' . e(explode(' ', trim($nome))[0]) . '</b> · administradora</div>';
+    if (versao_sistema() !== '') echo '<div class="px-2 small">Versão ' . e(versao_sistema()) . '</div>';
+    echo '<form method="post" action="logout.php" class="mt-1">' . csrf_field() . '<button class="nv"><i class="bi bi-box-arrow-right" aria-hidden="true"></i><span>Sair</span></button></form>';
+    echo '</div>';
 }
 function page_start(string $title, string $active): void {
     $GLOBALS['ativo'] = $active;
+    $v = e(versao_sistema() ?: '1');
+    $avisos = adm_avisos();
+    $loja = adm_loja_aberta();
 ?><!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fdeeea">
+<meta name="theme-color" content="#fff8f3">
+<meta name="color-scheme" content="light">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -72,42 +113,70 @@ function page_start(string $title, string $active): void {
 <title><?= e($title) ?> · Rainha dos Personalizados</title>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-<link href="assets/style.css" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+<link href="assets/style.css?v=<?= $v ?>" rel="stylesheet">
 </head>
-<body>
-<header class="topbar d-lg-none">
-  <div class="brand"><i class="bi bi-gem" aria-hidden="true"></i><div><b>Rainha</b><small>DOS PERSONALIZADOS</small></div></div>
-  <button class="btn btn-icon" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-label="Abrir menu"><i class="bi bi-list fs-3" aria-hidden="true"></i></button>
-</header>
-<div class="shell">
-<aside class="side d-none d-lg-flex">
-  <div class="brand"><i class="bi bi-gem" aria-hidden="true"></i><div><b>Rainha</b><small>DOS PERSONALIZADOS</small></div></div>
+<body class="adm adm-<?= e($active) ?>">
+<a class="visually-hidden-focusable adm-pular" href="#conteudo">Pular para o conteúdo</a>
+<div class="adm-shell">
+<aside class="adm-side d-none d-lg-flex" aria-label="Menu do sistema">
+  <?= adm_logo() ?>
   <nav class="navv" aria-label="Menu principal"><?php nav_html($active); ?></nav>
+  <?php nav_rodape(); ?>
 </aside>
-<main>
+<div class="adm-main">
+<header class="adm-topo">
+  <div class="adm-topo-logo d-lg-none"><?= adm_logo() ?></div>
+  <div class="adm-busca" role="search">
+    <i class="bi bi-search" aria-hidden="true"></i>
+    <input type="search" id="buscaGlobal" placeholder="Buscar pedido, cliente, produto…" aria-label="Busca no sistema: pedido, cliente ou produto" autocomplete="off" aria-controls="buscaRes" aria-expanded="false">
+    <div class="adm-busca-res" id="buscaRes" role="listbox" aria-label="Resultados da busca" hidden></div>
+  </div>
+  <?php if ($loja !== null): ?>
+  <form method="post" action="catalogo.php" class="adm-loja-form">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="loja_alternar"><input type="hidden" name="voltar" value="<?= e(basename($_SERVER['SCRIPT_NAME'] ?? 'index.php')) ?>">
+    <button class="interruptor" role="switch" aria-checked="<?= $loja ? 'true' : 'false' ?>" title="<?= $loja ? 'A loja online está recebendo pedidos. Toque para fechar.' : 'A loja online está fechada. Toque para abrir.' ?>"><span class="trilho" aria-hidden="true"></span><span class="rotulo-loja"><?= $loja ? 'Loja aberta' : 'Loja fechada' ?></span></button>
+  </form>
+  <?php endif; ?>
+  <a class="btn btn-primary d-none d-md-inline-flex" href="pedidos.php?novo=1"><i class="bi bi-plus-lg" aria-hidden="true"></i> Novo pedido</a>
+  <div class="dropdown">
+    <button class="btn-sino" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Avisos<?= $avisos ? ': ' . count($avisos) . ' novos' : ': nenhum' ?>"><i class="bi bi-bell" aria-hidden="true"></i><?php if ($avisos): ?><span class="sino-n"><?= count($avisos) ?></span><?php endif; ?></button>
+    <div class="dropdown-menu dropdown-menu-end adm-avisos">
+      <div class="adm-avisos-cab">Avisos</div>
+      <?php foreach ($avisos as $a): ?>
+        <a class="aviso-item <?= e($a['cor']) ?>" href="<?= e($a['href']) ?>"><i class="bi bi-<?= e($a['ico']) ?> ico" aria-hidden="true"></i><span><b><?= e($a['titulo']) ?></b><span><?= e($a['texto']) ?></span></span><i class="bi bi-chevron-right seta" aria-hidden="true"></i></a>
+      <?php endforeach; if (!$avisos): ?><p class="text-secondary small m-0 px-2 pb-2">Tudo em dia. Nenhum aviso agora. 🎉</p><?php endif; ?>
+    </div>
+  </div>
+</header>
+<main id="conteudo" class="adm-conteudo">
 <?php if (!empty($_SESSION['flash'])): [$m, $t] = $_SESSION['flash']; unset($_SESSION['flash']); ?>
   <div class="alert alert-<?= e($t) ?> alert-dismissible" role="alert"><?= e($m) ?><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button></div>
 <?php endif;
 }
 function page_end(): void {
     $a = $GLOBALS['ativo'] ?? '';
-    $atalhos = ['index' => ['house', 'Início'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'vendas' => ['cart3', 'Vendas'], 'scanner' => ['upc-scan', 'Scanner'], 'clientes' => ['people', 'Clientes']];
+    $fin = in_array($a, ['fluxo', 'despesas', 'relatorios', 'metas', 'vendas'], true);
+    $nPed = pedidos_site_novos() + pedidos_cancel_pendentes();
+    $v = e(versao_sistema() ?: '1');
 ?>
 </main>
 </div>
-<nav class="bottombar d-lg-none" aria-label="Atalhos">
-  <?php foreach ($atalhos as $f => [$ico, $txt]): ?>
-    <a class="bb position-relative" href="<?= $f ?>.php"<?= $f === $a ? ' aria-current="page"' : '' ?>><i class="bi bi-<?= $ico ?>" aria-hidden="true"></i><span><?= $txt ?></span><?php if ($f === 'pedidos' && ($nn = pedidos_site_novos())): ?><span class="badge rounded-pill text-bg-warning position-absolute" style="top:2px;right:18%;font-size:.65rem"><?= $nn ?><span class="visually-hidden"> pedido(s) novo(s) do site</span></span><?php endif; ?><?php if ($f === 'pedidos' && ($nc = pedidos_cancel_pendentes())): ?><span class="badge rounded-pill text-bg-danger position-absolute" style="top:2px;left:18%;font-size:.65rem"><?= $nc ?><span class="visually-hidden"> pedido(s) com cancelamento solicitado</span></span><?php endif; ?></a>
-  <?php endforeach; ?>
-  <button class="bb" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-label="Abrir menu completo"><i class="bi bi-grid" aria-hidden="true"></i><span>Menu</span></button>
+</div>
+<nav class="adm-bb d-lg-none" aria-label="Navegação do sistema">
+  <a href="index.php"<?= $a === 'index' ? ' class="ativo" aria-current="page"' : '' ?>><i class="bi bi-house" aria-hidden="true"></i>Início</a>
+  <a href="pedidos.php"<?= $a === 'pedidos' ? ' class="ativo" aria-current="page"' : '' ?>><i class="bi bi-clipboard-check" aria-hidden="true"></i>Pedidos<?php if ($nPed): ?><span class="bb-n"><?= $nPed ?><span class="visually-hidden"> aviso(s)</span></span><?php endif; ?></a>
+  <a href="pedidos.php?novo=1" class="destaque"><span class="bb-mais" aria-hidden="true"><i class="bi bi-plus-lg"></i></span>Novo</a>
+  <a href="fluxo.php"<?= $fin ? ' class="ativo"' : '' ?>><i class="bi bi-cash-stack" aria-hidden="true"></i>Financeiro</a>
+  <button type="button" data-bs-toggle="offcanvas" data-bs-target="#menuM" aria-controls="menuM"><i class="bi bi-grid" aria-hidden="true"></i>Mais</button>
 </nav>
-<div class="offcanvas offcanvas-end" tabindex="-1" id="menuM" aria-labelledby="menuMT">
-  <div class="offcanvas-header"><h2 class="offcanvas-title fs-5" id="menuMT">Menu</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Fechar"></button></div>
-  <div class="offcanvas-body pt-0"><nav class="navv" aria-label="Menu completo"><?php nav_html($a); ?></nav></div>
+<div class="offcanvas offcanvas-bottom adm-menu-mais" tabindex="-1" id="menuM" aria-labelledby="menuMT">
+  <div class="offcanvas-header"><h2 class="offcanvas-title" id="menuMT">Sistema da Rainha</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Fechar"></button></div>
+  <div class="offcanvas-body pt-0"><nav class="grade-menu" aria-label="Todos os módulos"><?php nav_html($a, true); ?></nav><?php nav_rodape(); ?></div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/app.js"></script>
+<script src="assets/app.js?v=<?= $v ?>"></script>
 <script src="assets/pwa.js"></script>
 <?= $GLOBALS['scripts_extra'] ?? '' ?>
 </body>

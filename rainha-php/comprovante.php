@@ -45,11 +45,13 @@ loja_cabecalho('');
     <div class="text-center mb-3">
       <div class="d-inline-grid rounded-circle bg-success-subtle text-success mb-2" style="width:56px;height:56px;place-items:center"><i class="bi bi-check-lg fs-2" aria-hidden="true"></i></div>
       <h1 class="fs-4 fw-bold mb-0" id="hComp">Comprovante de pagamento</h1>
-      <div class="text-secondary small">nº <?= e($numero) ?> · <?= e($loja) ?></div>
+      <div class="fw-bold" style="color:var(--pri)">Pedido nº <?= $pedido ?></div>
+      <div class="text-secondary small"><?= e($loja) ?></div>
     </div>
     <div class="text-center mb-3"><div class="text-secondary small">Valor recebido</div><div class="fs-1 fw-bold" style="color:var(--pri)"><?= brl($g['valor']) ?></div><span class="badge text-bg-success">Pagamento confirmado</span></div>
     <dl class="row small mb-3">
-      <dt class="col-5">Pedido</dt><dd class="col-7 mb-1">nº <?= $pedido ?></dd>
+      <dt class="col-5">Pedido</dt><dd class="col-7 mb-1"><b>nº <?= $pedido ?></b></dd>
+      <dt class="col-5">Nº do comprovante</dt><dd class="col-7 mb-1"><?= e($numero) ?> <span class="text-secondary">(número deste pagamento)</span></dd>
       <dt class="col-5">Cliente</dt><dd class="col-7 mb-1"><?= e($g['cliente_nome']) ?></dd>
       <dt class="col-5">Forma</dt><dd class="col-7 mb-1"><?= e($forma) ?></dd>
       <dt class="col-5">Data</dt><dd class="col-7 mb-1"><?= e($quando) ?></dd>
@@ -80,7 +82,7 @@ loja_cabecalho('');
   (() => {
     const url = location.href, aviso = document.getElementById('avisoLink');
     const cp = document.getElementById('btnCompart');
-    if (navigator.share) { cp.hidden = false; cp.onclick = () => navigator.share({title: 'Comprovante de pagamento nº <?= e($numero) ?>', url}).catch(() => {}); }
+    if (navigator.share) { cp.hidden = false; cp.onclick = () => navigator.share({title: 'Comprovante de pagamento do pedido nº <?= $pedido ?>', url}).catch(() => {}); }
     document.getElementById('btnLink').onclick = async () => {
       try { await navigator.clipboard.writeText(url); aviso.textContent = 'Link copiado! Quem receber o link consegue ver este comprovante.'; }
       catch (e) { aviso.textContent = 'Copie o endereço da barra do navegador.'; }

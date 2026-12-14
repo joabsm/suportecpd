@@ -267,6 +267,8 @@ $cancelPend = array_values(array_filter($pedidos, 'pedido_cancel_pendente'));
 $cancelados = array_values(array_filter($pedidos, fn($o) => $o['status'] === 'Cancelado'));
 usort($cancelados, fn($a, $b) => strcmp((string)$b['cancelado_em'], (string)$a['cancelado_em']));
 $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
+$fotoProd = [];
+foreach ($produtos as $pr0) if ($pr0['foto']) $fotoProd[(int)$pr0['id']] = substr($pr0['foto'], 0, 8);
 foreach ($produtos as &$pr) { $pr['foto'] = $pr['foto'] ? substr($pr['foto'], 0, 8) : null; $pr['id'] = (int)$pr['id']; } unset($pr);
 $clientes = $pdo->query('SELECT id, nome, telefone, foto FROM clientes ORDER BY nome')->fetchAll();
 foreach ($clientes as &$cl) { $cl['foto'] = $cl['foto'] ? substr($cl['foto'], 0, 8) : null; $cl['id'] = (int)$cl['id']; } unset($cl);
@@ -324,93 +326,137 @@ page_start('Pedidos', 'pedidos');
   <div class="small">Abra o pedido e escolha <b>Aceitar e cancelar</b> ou <b>Recusar</b>. Se já houve pagamento, você decide se o dinheiro foi devolvido.</div>
 </div>
 <?php endif; ?>
-<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-  <h1 class="mb-0">Pedidos</h1>
-  <div class="d-flex flex-wrap gap-2">
+<div class="adm-cab mb-3">
+  <div><h1 class="mb-0">Pedidos</h1><p class="d-none d-md-block">Colunas lado a lado: deslize o quadro para o lado e role cada coluna por dentro.</p></div>
+  <div class="acoes">
     <button class="btn btn-outline-secondary" id="btnBancada" type="button" aria-pressed="false" title="Mantém a tela ligada e atualiza os pedidos a cada minuto"><i class="bi bi-display" aria-hidden="true"></i> <span>Modo bancada</span></button>
-    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#mPed"><i class="bi bi-plus-lg" aria-hidden="true"></i> Novo pedido</button>
+    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#mPed" id="btnNovoPed"><i class="bi bi-plus-lg" aria-hidden="true"></i> Novo pedido</button>
   </div>
 </div>
-<div class="board">
-<?php foreach (STATUS as $st): $col = array_filter($pedidos, fn($o) => $o['status'] === $st); ?>
-  <section><h2 class="fs-6 fw-bold d-flex justify-content-between"><?= $st ?> <span class="badge text-bg-light"><?= count($col) ?></span></h2>
-  <div class="col-body">
+<?php
+$ativosP = array_filter($pedidos, fn($o) => $o['status'] !== 'Cancelado');
+$fltN = ['todos' => count($ativosP), 'site' => count(array_filter($ativosP, fn($o) => ($o['origem'] ?? '') === 'Site')), 'falta' => count(array_filter($ativosP, fn($o) => $o['valor'] - $o['pago'] > 0.009)), 'cancelamento' => count($cancelPend)];
+$prox = ['Novo' => ['Em produção' => 'Começar produção'], 'Em produção' => ['Pronto' => 'Marcar pronto'], 'Aguardando retirada' => ['Entregue' => 'Marcar retirado'], 'Saiu para entrega' => ['Entregue' => 'Marcar entregue']];
+$curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Prontos', 'Aguardando retirada' => 'Retirada', 'Saiu para entrega' => 'Entrega', 'Entregue' => 'Entregues'];
+?>
+<div class="ped-filtros">
+  <div class="ped-busca"><i class="bi bi-search" aria-hidden="true"></i><input class="form-control" type="search" id="pedBusca" placeholder="Buscar por cliente, número ou item…" aria-label="Buscar pedidos por cliente, número ou item"></div>
+  <div class="chips" role="group" aria-label="Filtrar pedidos" id="pedChips">
+    <?php foreach (['todos' => 'Todos', 'site' => 'Do site', 'falta' => 'Falta pagar', 'cancelamento' => 'Cancelamento'] as $k => $t): ?><button type="button" class="chip<?= $k === 'todos' ? ' ativo' : '' ?>" data-filtro="<?= $k ?>" aria-pressed="<?= $k === 'todos' ? 'true' : 'false' ?>"><?= $t ?> <span class="n"><?= $fltN[$k] ?></span></button><?php endforeach; ?>
+  </div>
+</div>
+<nav class="kanban-nav mb-2" aria-label="Ir para uma coluna" id="kNav">
+  <?php foreach (STATUS as $k => $st): ?><button type="button" data-col="<?= $k ?>"><?= $curto[$st] ?><span data-n><?= count(array_filter($pedidos, fn($o) => $o['status'] === $st)) ?></span></button><?php endforeach; ?>
+</nav>
+<div class="board" id="board">
+<?php foreach (STATUS as $kc => $st): $col = array_filter($pedidos, fn($o) => $o['status'] === $st); $soma = array_sum(array_column($col, 'valor')); ?>
+  <section class="st-c<?= $kc + 1 ?>" data-col="<?= $kc ?>" aria-labelledby="hc<?= $kc ?>">
+  <div class="coluna-cab"><h2 id="hc<?= $kc ?>"><span class="coluna-ponto" aria-hidden="true"></span><?= $st ?> <span class="cont" data-cont><?= count($col) ?></span></h2><?php if ($col): ?><span class="coluna-soma"><?= brl($soma) ?></span><?php endif; ?></div>
+  <div class="col-body" tabindex="0" aria-label="Pedidos em <?= $st ?>">
   <?php foreach ($col as $o):
-      $saldo = round($o['valor'] - $o['pago'], 2); ?>
-    <article class="cardx" id="ped-<?= (int)$o['id'] ?>">
-      <b><?= e($o['cliente_nome']) ?></b> <small class="text-secondary">#<?= (int)$o['id'] ?></small><?php if (($o['origem'] ?? '') === 'Site'): ?> <span class="badge text-bg-warning" title="Pedido feito pelo cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> <span class="badge text-bg-info" title="Entregar no endereço do cliente"><i class="bi bi-truck" aria-hidden="true"></i> Delivery</span><?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> <span class="badge text-bg-secondary" title="O cliente vem buscar na loja"><i class="bi bi-bag-check" aria-hidden="true"></i> Retirada</span><?php endif; ?>
-      <?php $its = $itensPorPedido[$o['id']] ?? []; if ($its): ?><div class="d-flex flex-wrap gap-1 mb-1">
-        <?php foreach ($its as $i): ?><span class="badge text-bg-light text-wrap text-start"<?= $i['produto_id'] ? ' title="Sai do estoque quando o pedido for entregue"' : '' ?>><?= $i['produto_id'] ? '<i class="bi bi-box-seam" aria-hidden="true"></i> ' : '' ?><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></span><?php endforeach; ?></div><?php endif; ?>
-      <p class="mb-1" style="white-space:pre-wrap"><?= e($o['descricao']) ?></p>
-      <?php if (!empty($artesCli[$o['id']])): ?>
-        <div class="my-2"><div class="small fw-bold mb-1"><i class="bi bi-images" aria-hidden="true"></i> Artes enviadas pelo cliente</div>
-          <div class="d-flex flex-wrap gap-2">
-          <?php foreach ($artesCli[$o['id']] as $a): $srcA = 'arte.php?pa=' . (int)$a['id']; ?>
-            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($srcA) ?>" data-titulo="<?= e($a['rotulo'] ?: 'Arte do cliente') ?>" aria-label="Ver arte: <?= e($a['rotulo'] ?: 'Arte do cliente') ?>"><img src="<?= e($srcA) ?>&amp;mini=1" alt="" width="64" height="64" style="width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--bd)" loading="lazy"></button>
+      $saldo = round($o['valor'] - $o['pago'], 2);
+      $its = $itensPorPedido[$o['id']] ?? [];
+      $pend = pedido_cancel_pendente($o);
+      $resumo = $its ? implode(' + ', array_map(fn($i) => (int)$i['quantidade'] . '× ' . $i['descricao'], $its)) : '';
+      // miniatura: arte do pedido, arte enviada pela cliente ou foto do produto
+      $thumb = '';
+      if ($o['arte_arquivo']) $thumb = 'arte.php?id=' . (int)$o['id'] . '&mini=1&v=' . substr($o['arte_arquivo'], 0, 8);
+      elseif (!empty($artesCli[$o['id']])) $thumb = 'arte.php?pa=' . (int)$artesCli[$o['id']][0]['id'] . '&mini=1';
+      else foreach ($its as $i) if ($i['produto_id'] && !empty($fotoProd[$i['produto_id']])) { $thumb = 'arte.php?produto=' . $i['produto_id'] . '&mini=1&v=' . $fotoProd[$i['produto_id']]; break; }
+      $busca = mb_strtolower('#' . $o['id'] . ' pedido ' . $o['id'] . ' ' . $o['cliente_nome'] . ' ' . $resumo . ' ' . $o['descricao']); ?>
+    <article class="pedido-adm<?= $pend ? ' alerta' : '' ?>" id="ped-<?= (int)$o['id'] ?>" data-busca="<?= e($busca) ?>" data-site="<?= ($o['origem'] ?? '') === 'Site' ? 1 : 0 ?>" data-falta="<?= $saldo > 0.009 ? 1 : 0 ?>" data-cancel="<?= $pend ? 1 : 0 ?>">
+      <div class="pedido-adm-topo">
+        <?php if ($thumb): ?><img class="pedido-thumb" src="<?= e($thumb) ?>" alt="" loading="lazy" width="58" height="58"><?php else: ?><span class="pedido-thumb" aria-hidden="true"><i class="bi bi-gift"></i></span><?php endif; ?>
+        <div class="pedido-adm-info">
+          <h3>Pedido nº <?= (int)$o['id'] ?> · <?= e($o['cliente_nome']) ?></h3>
+          <div class="pedido-selos mt-1">
+            <?php if (($o['origem'] ?? '') === 'Site'): ?><span class="selo selo-site" title="Pedido feito pela cliente na loja online"><i class="bi bi-shop" aria-hidden="true"></i> Site</span><?php endif; ?>
+            <?php if ($pend): ?><span class="selo selo-cancel">Cancelamento solicitado</span><?php endif; ?>
+            <?php if ($o['desconto'] > 0): ?><span class="selo selo-neutro" title="Desconto já aplicado no valor">desc. <?= brl($o['desconto']) ?></span><?php endif; ?>
+          </div>
+          <?php if ($resumo !== ''): ?><p class="pedido-itens"><?= e($resumo) ?></p><?php endif; ?>
+        </div>
+      </div>
+      <?php if (trim((string)$o['descricao']) !== '' && trim((string)$o['descricao']) !== $resumo): ?><p class="pedido-desc"><?= e($o['descricao']) ?></p><?php endif; ?>
+      <p class="pedido-prazo"><i class="bi bi-calendar-event" aria-hidden="true"></i> Prazo: <b><?= $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar' ?></b><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> · <i class="bi bi-truck" aria-hidden="true"></i> Entrega<?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> · <i class="bi bi-shop" aria-hidden="true"></i> Retirada na loja<?php endif; ?></p>
+      <?php if (!empty($artesCli[$o['id']]) || $o['arte_arquivo']): ?>
+        <div class="d-flex align-items-center flex-wrap gap-2 mt-2">
+          <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
+            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="Arte de <?= e($o['cliente_nome']) ?>" aria-label="Ver arte de <?= e($o['cliente_nome']) ?>"><img class="arte-thumb" style="width:52px;height:52px" src="<?= e($src) ?>&amp;mini=1" alt="Miniatura da arte" loading="lazy"></button>
+            <span class="selo <?= $o['arte_status'] === 'Aprovada' ? 'selo-ok' : 'selo-pend' ?>"><?= $o['arte_status'] === 'Aprovada' ? '✓ Arte aprovada' : 'Arte em conferência' ?></span>
+            <?php if ($o['arte_status'] === 'Enviada'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn-mini">Aprovar arte</button></form><?php endif; ?>
+          <?php endif; ?>
+          <?php foreach ($artesCli[$o['id']] ?? [] as $a): $srcA = 'arte.php?pa=' . (int)$a['id']; ?>
+            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($srcA) ?>" data-titulo="<?= e($a['rotulo'] ?: 'Arte da cliente') ?>" aria-label="Ver arte enviada pela cliente: <?= e($a['rotulo'] ?: 'Arte da cliente') ?>"><img class="arte-thumb" style="width:52px;height:52px" src="<?= e($srcA) ?>&amp;mini=1" alt="" loading="lazy"></button>
           <?php endforeach; ?>
-          </div></div>
+          <?php if (!empty($artesCli[$o['id']])): ?><span class="small text-secondary">arte enviada pela cliente</span><?php endif; ?>
+        </div>
       <?php endif; ?>
-      <?php if (pedido_cancel_pendente($o)): ?>
-        <div class="alert alert-danger py-2 px-2 small my-2" role="alert"><b><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> Cliente pediu o cancelamento</b> · <?= e(date('d/m H:i', strtotime((string)$o['cancel_pedido_em']))) ?>
+      <?php if ($o['valor'] > 0): ?>
+      <div class="pedido-valores">
+        <span><small>Total</small><b><?= brl($o['valor']) ?></b></span>
+        <span><small>Pago</small><b><?= brl($o['pago']) ?></b></span>
+        <?php if ($saldo > 0.009): ?><span><small>Falta pagar</small><b class="falta"><?= brl($saldo) ?></b></span><?php else: ?><span><small>Situação</small><b class="ok">Tudo pago ✓</b></span><?php endif; ?>
+      </div>
+      <?php else: ?><div class="pedido-valores" style="grid-template-columns:1fr"><span><small>Valor</small><b>a combinar com a cliente</b></span></div><?php endif; ?>
+      <?php $pgSt = (string)($o['pgto_status'] ?? ''); if (($o['pgto_forma'] ?? '') === 'Pix'): ?>
+        <div class="pedido-selos"><?php if ($pgSt === 'Pago'): ?><span class="selo selo-ok" title="Pago pelo Pix da loja online (Mercado Pago)"><i class="bi bi-qr-code" aria-hidden="true"></i> Pix pago</span>
+          <?php elseif ($pgSt === 'Aguardando'): ?><span class="selo selo-pend" title="A cliente gerou o Pix e ainda não pagou. O sistema confere sozinho."><i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando o Pix</span>
+          <?php else: ?><span class="selo selo-neutro" title="A cliente pode gerar um novo Pix em Acompanhar pedido"><i class="bi bi-qr-code" aria-hidden="true"></i> <?= e(PIX_ROTULO[$pgSt] ?? 'Pix') ?></span><?php endif; ?></div>
+      <?php elseif (($o['pgto_forma'] ?? '') === 'Depois'): ?><div class="pedido-selos"><span class="selo selo-neutro" title="A cliente escolheu combinar o pagamento depois">Pagar depois</span></div><?php endif; ?>
+      <?php if (($o['origem'] ?? '') === 'Site' && $o['status'] === 'Novo'): ?><div class="small text-secondary mt-2"><i class="bi bi-info-circle" aria-hidden="true"></i> Confirme os detalhes e o valor com a cliente e depois comece a produção.</div><?php endif; ?>
+      <?php if ($pend): ?>
+        <div class="cancel-box" role="alert"><b><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> Cliente pediu o cancelamento</b> · <?= e(date('d/m H:i', strtotime((string)$o['cancel_pedido_em']))) ?>
           <?php if ((string)$o['cancel_motivo'] !== ''): ?><div>Motivo: <?= e($o['cancel_motivo']) ?></div><?php endif; ?>
           <?php if ($o['pago'] > 0): ?><div>Já pago: <b><?= brl($o['pago']) ?></b> (você decide se devolve)</div><?php endif; ?>
           <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="btn btn-danger btn-sm" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => $o['cancel_motivo'] ?? '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>">Aceitar e cancelar</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#mRecusa" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome']]) ?>">Recusar</button>
           </div></div>
-      <?php elseif ((string)($o['cancel_resposta'] ?? '') !== ''): ?><div class="small text-secondary my-1"><i class="bi bi-chat-left-text" aria-hidden="true"></i> Pedido de cancelamento recusado: <?= e($o['cancel_resposta']) ?></div><?php endif; ?>
-      <?php if (($o['origem'] ?? '') === 'Site' && $o['status'] === 'Novo'): ?><div class="small text-secondary mb-1"><i class="bi bi-info-circle" aria-hidden="true"></i> Confirme os detalhes e o valor com o cliente e depois mude o status.</div><?php endif; ?>
-      <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
-        <div class="d-flex align-items-center flex-wrap gap-2 my-2">
-          <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="Arte de <?= e($o['cliente_nome']) ?>" aria-label="Ver arte de <?= e($o['cliente_nome']) ?>"><img class="arte-thumb" src="<?= e($src) ?>" alt="Miniatura da arte" loading="lazy"></button>
-          <span class="badge <?= $o['arte_status'] === 'Aprovada' ? 'text-bg-success' : 'text-bg-warning' ?>"><?= $o['arte_status'] === 'Aprovada' ? 'Arte aprovada' : 'Arte enviada' ?></span>
-          <?php if ($o['arte_status'] === 'Enviada'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn btn-sm btn-outline-primary">Aprovar arte</button></form><?php endif; ?>
+      <?php elseif ((string)($o['cancel_resposta'] ?? '') !== ''): ?><div class="small text-secondary mt-2"><i class="bi bi-chat-left-text" aria-hidden="true"></i> Pedido de cancelamento recusado: <?= e($o['cancel_resposta']) ?></div><?php endif; ?>
+      <?php
+        $av = $prox[$o['status']] ?? [];
+        if ($o['status'] === 'Pronto') $av = ($o['entrega_tipo'] ?? '') === 'Retirada' ? ['Aguardando retirada' => 'Aguardando retirada'] : (($o['entrega_tipo'] ?? '') === 'Delivery' ? ['Saiu para entrega' => 'Saiu para entrega'] : ['Aguardando retirada' => 'Aguardando retirada', 'Saiu para entrega' => 'Saiu para entrega']);
+        if ($av): ?>
+      <div class="acoes-avancar">
+        <?php foreach ($av as $dest => $rot): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><input type="hidden" name="status" value="<?= e($dest) ?>"><button class="btn btn-primary"><i class="bi bi-arrow-right" aria-hidden="true"></i> <?= e($rot) ?></button></form><?php endforeach; ?>
+      </div>
+      <?php endif; ?>
+      <div class="acoes-mini">
+        <?php $vars = vars_msg($o, $its, $saldo, $cfgw, $lojaOn); ?>
+        <div class="dropdown">
+          <button class="btn-mini" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+          <ul class="dropdown-menu">
+            <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'producao', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
+              <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
+            <?php endforeach; ?>
+          </ul>
         </div>
-      <?php endif; ?>
-      <small class="text-secondary d-block">Entrega: <?= dt($o['data_entrega']) ?> · <?= brl($o['valor']) ?><?= $o['desconto'] > 0 ? ' <span class="badge text-bg-light border" title="Desconto já aplicado no valor">desc. ' . brl($o['desconto']) . '</span>' : '' ?></small>
-      <?php if ($o['valor'] > 0): ?>
-        <small class="d-block mt-1">
-          <?php if ($saldo <= 0): ?><span class="badge text-bg-success">Pago</span>
-          <?php else: ?><span class="badge <?= $o['pago'] > 0 ? 'text-bg-warning' : 'text-bg-secondary' ?>"><?= $o['pago'] > 0 ? 'Parcial' : 'Sem pagamento' ?></span>
-            Pago <?= brl($o['pago']) ?> · <b>Saldo <?= brl($saldo) ?></b><?php endif; ?>
-        </small>
-      <?php endif; ?>
-      <?php $pgSt = (string)($o['pgto_status'] ?? ''); if (($o['pgto_forma'] ?? '') === 'Pix'): ?>
-        <small class="d-block mt-1"><?php if ($pgSt === 'Pago'): ?><span class="badge text-bg-success" title="Pago pelo Pix da loja online (Mercado Pago)"><i class="bi bi-qr-code" aria-hidden="true"></i> Pix pago</span>
-          <?php elseif ($pgSt === 'Aguardando'): ?><span class="badge text-bg-warning" title="O cliente gerou o Pix e ainda não pagou. O sistema confere sozinho."><i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando o Pix</span>
-          <?php else: ?><span class="badge text-bg-secondary" title="O cliente pode gerar um novo Pix em Acompanhar pedido"><i class="bi bi-qr-code" aria-hidden="true"></i> <?= e(PIX_ROTULO[$pgSt] ?? 'Pix') ?></span><?php endif; ?></small>
-      <?php elseif (($o['pgto_forma'] ?? '') === 'Depois'): ?><small class="d-block mt-1"><span class="badge text-bg-light border text-secondary" title="O cliente escolheu combinar o pagamento depois">Pagar depois</span></small><?php endif; ?>
-      <div class="mt-2">
-        <form method="post" class="mb-1"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= $o['id'] ?>">
-          <select class="form-select form-select-sm w-100" name="status" aria-label="Status do pedido de <?= e($o['cliente_nome']) ?>" onchange="this.form.submit()">
-            <?php foreach (STATUS as $x): ?><option<?= $x === $o['status'] ? ' selected' : '' ?>><?= $x ?></option><?php endforeach; ?>
-          </select></form>
-        <span class="d-flex flex-wrap justify-content-end">
-          <?php $vars = vars_msg($o, $its, $saldo, $cfgw, $lojaOn); ?>
-          <div class="dropdown d-inline-block">
-            <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i></button>
-            <ul class="dropdown-menu dropdown-menu-end">
-              <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'producao', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
-                <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
-              <?php endforeach; ?>
-            </ul>
+        <span class="d-flex flex-wrap">
+          <div class="dropdown">
+            <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mudar o status do pedido de <?= e($o['cliente_nome']) ?> (agora: <?= e($o['status']) ?>)" title="Mudar status"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>
+            <form method="post" class="dropdown-menu"><?= csrf_field() ?><input type="hidden" name="acao" value="status"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>">
+              <h4 class="dropdown-header">Mudar status para</h4>
+              <?php foreach (STATUS as $x): ?><button class="dropdown-item<?= $x === $o['status'] ? ' active' : '' ?>" name="status" value="<?= e($x) ?>"<?= $x === $o['status'] ? ' aria-current="true"' : '' ?>><?= e($x) ?></button><?php endforeach; ?>
+            </form>
           </div>
-          <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
-          <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
-          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$']) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
-          <?php if (pedido_cancelavel($o) && !pedido_cancel_pendente($o)): ?><button class="btn btn-icon" aria-label="Cancelar pedido de <?= e($o['cliente_nome']) ?>" title="Cancelar pedido" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>"><i class="bi bi-x-circle" aria-hidden="true"></i></button><?php endif; ?>
-          <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
+          <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos e comprovantes de <?= e($o['cliente_nome']) ?>" title="Pagamentos e comprovantes" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" title="Receber pagamento" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if ($o['status'] !== 'Entregue'): ?><button class="btn btn-icon" aria-label="Editar pedido de <?= e($o['cliente_nome']) ?>" title="Editar" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$']) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button><?php endif; ?>
+          <?php if (pedido_cancelavel($o) && !$pend): ?><button class="btn btn-icon" aria-label="Cancelar pedido de <?= e($o['cliente_nome']) ?>" title="Cancelar pedido" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>"><i class="bi bi-x-circle" aria-hidden="true"></i></button><?php endif; ?>
+          <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" title="Excluir" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
         </span>
       </div>
     </article>
-  <?php endforeach; if (!$col) echo '<p class="text-secondary">Vazio</p>'; ?>
+  <?php endforeach; ?>
+  <p class="vazia"<?= $col ? ' hidden' : '' ?>>Nenhum pedido aqui</p>
   </div>
   </section>
 <?php endforeach; ?>
 </div>
 
 <?php if ($cancelados): ?>
-<details class="cardx mt-3" id="cancelados"<?= isset($_GET['cancelados']) ? ' open' : '' ?>>
+<details class="cancelados" id="cancelados"<?= isset($_GET['cancelados']) ? ' open' : '' ?>>
   <summary class="fw-bold"><i class="bi bi-x-circle" aria-hidden="true"></i> Pedidos cancelados <span class="badge text-bg-light"><?= count($cancelados) ?></span></summary>
   <p class="small text-secondary mt-2 mb-2">Cancelados ficam registrados no <a href="fluxo.php">Fluxo de caixa</a> só como controle: o valor deles não entra nas somas.</p>
   <ul class="list-unstyled mb-0">
@@ -698,6 +744,42 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mockup-pedido.png'; document.body.append(a); a.click(); a.remove();
     info.textContent = 'Mockup baixado (mockup-pedido.png). Anexe o arquivo na conversa do WhatsApp.';
   };
+})();
+</script>
+<script>
+// Filtros, busca e atalhos das colunas do quadro de pedidos
+(() => {
+  const board = document.getElementById('board'); if (!board) return;
+  const cards = [...board.querySelectorAll('.pedido-adm')], chips = [...document.querySelectorAll('#pedChips [data-filtro]')], nav = [...document.querySelectorAll('#kNav [data-col]')];
+  const busca = document.getElementById('pedBusca');
+  const norm = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let filtro = new URLSearchParams(location.search).get('filtro') || 'todos';
+  if (!chips.some(c => c.dataset.filtro === filtro)) filtro = 'todos';
+  function aplicar() {
+    const t = norm(busca.value.trim());
+    cards.forEach(c => {
+      const ok = (filtro === 'todos' || (filtro === 'site' && c.dataset.site === '1') || (filtro === 'falta' && c.dataset.falta === '1') || (filtro === 'cancelamento' && c.dataset.cancel === '1')) && (!t || norm(c.dataset.busca).includes(t));
+      c.hidden = !ok;
+    });
+    board.querySelectorAll('section').forEach((sec, k) => {
+      const n = sec.querySelectorAll('.pedido-adm:not([hidden])').length;
+      sec.querySelector('[data-cont]').textContent = n;
+      sec.querySelector('.vazia').hidden = n > 0;
+      if (nav[k]) nav[k].querySelector('[data-n]').textContent = n;
+    });
+    chips.forEach(c => { const on = c.dataset.filtro === filtro; c.classList.toggle('ativo', on); c.setAttribute('aria-pressed', String(on)); });
+  }
+  chips.forEach(c => c.addEventListener('click', () => { filtro = c.dataset.filtro; aplicar(); }));
+  busca.addEventListener('input', aplicar);
+  const reduz = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  nav.forEach(b => b.addEventListener('click', () => { const sec = board.querySelector(`section[data-col="${b.dataset.col}"]`); if (sec) board.scrollTo({left: sec.offsetLeft - board.offsetLeft, behavior: reduz ? 'auto' : 'smooth'}); }));
+  const marcar = () => { let melhor = 0, dist = Infinity; board.querySelectorAll('section').forEach((sec, k) => { const d = Math.abs(sec.offsetLeft - board.offsetLeft - board.scrollLeft); if (d < dist) { dist = d; melhor = k; } }); nav.forEach((b, k) => b.classList.toggle('ativo', k === melhor)); };
+  board.addEventListener('scroll', marcar, {passive: true});
+  // Pedido aberto pelo link (#ped-12, busca do topo, sino): leva até a coluna e destaca o cartão
+  const alvo = location.hash && document.getElementById(location.hash.slice(1));
+  if (alvo && alvo.classList.contains('pedido-adm')) { const sec = alvo.closest('section'); board.scrollLeft = sec.offsetLeft - board.offsetLeft; alvo.closest('.col-body').scrollTop = alvo.offsetTop - alvo.closest('.col-body').offsetTop - 8; alvo.style.boxShadow = '0 0 0 3px var(--pri)'; setTimeout(() => { alvo.style.boxShadow = ''; }, 2600); }
+  aplicar(); marcar();
+  if (new URLSearchParams(location.search).has('novo')) { const b = document.getElementById('btnNovoPed'); history.replaceState(null, '', 'pedidos.php'); addEventListener('load', () => b.click()); }
 })();
 </script>
 <script>

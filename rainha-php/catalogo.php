@@ -9,7 +9,13 @@ require __DIR__ . '/includes/mercadopago.php';
 require __DIR__ . '/includes/contas.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (post('acao') === 'publicar') {
+    if (post('acao') === 'loja_alternar') {   // interruptor "Loja aberta" da barra do topo
+        $abrir = !loja_ativa($pdo);
+        config_set($pdo, 'loja_ativa', $abrir ? '1' : '0');
+        flash($abrir ? 'Loja aberta: os clientes já podem fazer pedidos pelo site.' : 'Loja fechada: o site mostra que a loja não está recebendo pedidos agora.');
+        $volta = basename((string)post('voltar'));
+        go(preg_match('/^[a-z_]+\.php$/', $volta) && is_file(__DIR__ . '/' . $volta) ? $volta : 'index.php');
+    } elseif (post('acao') === 'publicar') {
         $pdo->prepare('UPDATE produtos SET no_catalogo=? WHERE id=?')->execute([post('publicado') === '1' ? 1 : 0, (int)post('id')]);
         flash(post('publicado') === '1' ? 'Produto publicado na loja.' : 'Produto retirado da loja.'); go('catalogo.php#aba-produtos');
     } elseif (post('acao') === 'todos') {

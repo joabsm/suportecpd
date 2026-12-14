@@ -505,19 +505,21 @@ $csrf = '<input type="hidden" name="csrf" value="' . h($_SESSION['csrf']) . '">'
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fdeeea">
+<meta name="theme-color" content="#fff8f3">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <title>Atualizações · Rainha dos Personalizados</title>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#fdeeea;--pri:#c2336a;--ink:#3b2a33;--mut:#7a6670}
+:root{--bg:#fff8f3;--pri:#c2336a;--ink:#3d3340;--mut:#7a6d78;--marinho:#1d2b4f}
+h1,h2,h3{font-family:'Nunito',sans-serif;color:var(--marinho);font-weight:900}
 body{background:var(--bg);color:var(--ink);font-family:'Nunito Sans',system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
 .wrap{max-width:860px;margin:0 auto;padding:16px}
-.cardx{background:#fff;border:1px solid #f0d6dc;border-radius:16px;padding:18px;margin-bottom:16px}
-.cardx h2{font-size:1.05rem;font-weight:700;margin:0 0 4px}
-.btn-primary{--bs-btn-bg:var(--pri);--bs-btn-border-color:var(--pri);--bs-btn-hover-bg:#a82a5a;--bs-btn-hover-border-color:#a82a5a;--bs-btn-active-bg:#a82a5a;min-height:44px}
+.cardx{background:#fff;border:1px solid #f7e8de;border-radius:18px;padding:20px;margin-bottom:16px;box-shadow:0 4px 18px rgba(120,50,80,.09)}
+.cardx h2{font-size:1.1rem;font-weight:900;margin:0 0 4px}
+.btn-primary{--bs-btn-bg:var(--pri);--bs-btn-border-color:var(--pri);--bs-btn-hover-bg:#a52658;--bs-btn-hover-border-color:#a52658;--bs-btn-active-bg:#a52658;min-height:44px;border-radius:10px;font-weight:800;box-shadow:0 4px 14px rgba(194,51,106,.28)}
+.btn{border-radius:10px;font-weight:800}.form-control{border:1.5px solid #f0ddd3;border-radius:12px}
 .btn-outline-secondary,.btn-outline-danger{min-height:44px}
 .form-control{min-height:44px}
 .ver{font-size:1.6rem;font-weight:700;color:var(--pri)}
@@ -528,8 +530,8 @@ body{background:var(--bg);color:var(--ink);font-family:'Nunito Sans',system-ui,s
 .notas{white-space:pre-wrap;background:#fff7f9;border-radius:10px;padding:10px 12px;font-size:.92rem}
 .req li{list-style:none;margin:.2rem 0}
 @media(max-width:575px){.wrap{padding:12px}.ver{font-size:1.4rem}}
-.cfg-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 16px;padding-bottom:4px;scrollbar-width:thin}
-.cfg-abas a{flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid #f0d6dc;border-radius:99px;background:#fff;color:var(--mut);font-weight:700;font-size:.9rem;text-decoration:none}
+.cfg-abas{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;padding-bottom:4px;scrollbar-width:thin}
+.cfg-abas a{flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1.5px solid #e8b7cb;border-radius:99px;background:#fff;color:var(--pri);font-weight:800;font-size:.9rem;text-decoration:none}
 .cfg-abas a.on{background:var(--pri);border-color:var(--pri);color:#fff}
 </style>
 </head>
