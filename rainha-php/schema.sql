@@ -141,8 +141,8 @@ CREATE TABLE pedidos (
   entrega_tipo VARCHAR(10) NULL,                  -- 'Retirada' ou 'Delivery' (pedidos da loja online)
   arte_visao VARCHAR(12) NOT NULL DEFAULT 'foto', -- como o cliente vê a arte: 'foto' = só a imagem; caneca/copo/garrafa/termico = em 3D
   email_contato VARCHAR(120) NULL,                -- e-mail informado na loja (o Mercado Pago exige para gerar o Pix)
-  pgto_forma VARCHAR(10) NULL,                    -- 'Pix' (pagar agora, pela loja) ou 'Depois' (combinar o pagamento)
-  pgto_status VARCHAR(12) NULL,                   -- situação do Pix mais recente: Aguardando, Pago, Expirado, Recusado, Cancelado, Erro
+  pgto_forma VARCHAR(10) NULL,                    -- 'Pix' ou 'Cartao' (pagar agora, pela loja) ou 'Depois' (combinar o pagamento)
+  pgto_status VARCHAR(12) NULL,                   -- situação do pagamento online mais recente: Aguardando, Em análise, Pago, Expirado, Recusado, Cancelado, Erro
   conta_id INT NULL,                              -- conta de cliente da loja (login opcional) que fez o pedido
   cancel_pedido_em DATETIME NULL,                 -- a cliente pediu o cancelamento (a Rainha ainda vai decidir)
   cancel_motivo VARCHAR(300) NULL,                -- motivo dado pela cliente
@@ -237,7 +237,35 @@ CREATE TABLE pedido_pagamentos (
   mp_order VARCHAR(40) NULL,          -- Pix pelo site: código da order no Mercado Pago (aparece no comprovante)
   mp_pagamento VARCHAR(60) NULL,      -- Pix pelo site: código do pagamento no Mercado Pago
   estornado TINYINT(1) NOT NULL DEFAULT 0,  -- 1 = dinheiro devolvido à cliente (pedido cancelado): fica só como controle, não entra nas somas
+  taxa DECIMAL(10,2) NULL,             -- taxa cobrada pelo Mercado Pago (ou pela maquininha)
+  taxa_estimada TINYINT(1) NOT NULL DEFAULT 0,  -- 1 = taxa calculada pela % configurada (o valor real não veio)
+  acrescimo DECIMAL(10,2) NOT NULL DEFAULT 0,   -- acréscimo pago pela cliente no cartão (repasse da taxa), além do valor do pedido
+  liquido DECIMAL(10,2) NULL,          -- o que cai na conta depois da taxa
+  parcelas TINYINT NULL,
+  liberacao DATE NULL,                 -- quando o Mercado Pago libera o dinheiro
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_pag_mp (mp_pagamento),
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Cartão pelo Mercado Pago (Checkout Pro): cada link de pagamento criado para um pedido
+CREATE TABLE pedido_cartao (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  preferencia VARCHAR(80) NOT NULL,              -- id da preferência no Mercado Pago
+  valor DECIMAL(10,2) NOT NULL,                  -- parte do pedido que este pagamento quita
+  acrescimo DECIMAL(10,2) NOT NULL DEFAULT 0,    -- acréscimo do cartão (repasse da taxa)
+  total DECIMAL(10,2) NOT NULL,                  -- valor + acréscimo (o que a cliente paga)
+  url VARCHAR(400) NOT NULL,                     -- página de pagamento do Mercado Pago
+  status VARCHAR(12) NOT NULL DEFAULT 'Aguardando',   -- Aguardando, Em análise, Pago, Cancelado
+  detalhe VARCHAR(60) NULL,                      -- última resposta do Mercado Pago (ex.: cartão recusado)
+  mp_pagamento VARCHAR(30) NULL,
+  expira DATETIME NULL,
+  checado DATETIME NULL,
+  pago_em DATETIME NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_cartao_pref (preferencia),
+  KEY idx_cartao_pedido (pedido_id),
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 

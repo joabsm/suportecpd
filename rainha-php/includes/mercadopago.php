@@ -14,6 +14,10 @@ const PIX_VALIDADES = [30 => '30 minutos', 60 => '1 hora', 360 => '6 horas', 144
 const PIX_ROTULO = ['Aguardando' => 'Aguardando o pagamento', 'Pago' => 'Pago', 'Expirado' => 'Pix expirado', 'Recusado' => 'Pix recusado', 'Cancelado' => 'Pix cancelado', 'Erro' => 'Pix não gerado'];
 
 function mp_token(PDO $pdo): string { return trim(config_get($pdo, 'mp_token')); }
+/** Porcentagem configurada em Minha loja (taxas e acréscimo), entre 0 e 30. */
+function taxa_pct(PDO $pdo, string $chave): float {
+    return max(0.0, min(30.0, round((float)str_replace(',', '.', (string)config_get($pdo, $chave, '0')), 2)));
+}
 
 /** Configuração do Pix na loja. 'pronto' = ligado, com token e com cURL no servidor. */
 function mp_cfg(PDO $pdo): array {
@@ -163,10 +167,16 @@ function mp_conferir_pix(PDO $pdo, array $px, bool $forcar = false): array {
                 if ($estado === 'Pago') {
                     $idPag = (string)($o['transactions']['payments'][0]['id'] ?? '');
                     $idPag = preg_match('/^[A-Za-z0-9_-]{1,60}$/', $idPag) ? $idPag : null;
-                    try {   // com os códigos do Mercado Pago (aparecem no comprovante); se o banco ainda não tem as colunas, grava sem eles
-                        $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento, mp_order, mp_pagamento) VALUES (?,?,?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d'), $px['mp_order'], $idPag]);
+                    $pct = taxa_pct($pdo, 'taxa_pix'); $taxa = $pct > 0 ? round((float)$px['valor'] * $pct / 100, 2) : null;   // a taxa do Pix é estimada pela % de Minha loja
+                    try {   // com os códigos do Mercado Pago (aparecem no comprovante) e a taxa; se o banco ainda não tem as colunas, grava sem eles
+                        $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento, mp_order, mp_pagamento, taxa, taxa_estimada, liquido) VALUES (?,?,?,?,?,?,?,?,?)')
+                            ->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d'), $px['mp_order'], $idPag, $taxa, $taxa !== null ? 1 : 0, $taxa !== null ? round((float)$px['valor'] - $taxa, 2) : null]);
                     } catch (Throwable) {
-                        $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d')]);
+                        try {
+                            $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento, mp_order, mp_pagamento) VALUES (?,?,?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d'), $px['mp_order'], $idPag]);
+                        } catch (Throwable) {
+                            $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$px['pedido_id'], $px['valor'], 'Pix', date('Y-m-d')]);
+                        }
                     }
                     $primeiraVez = true;
                 }

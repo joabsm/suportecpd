@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/whats.php';
 
 $p = in_array($_GET['p'] ?? '', ['mes', 'passado', '30', 'tudo'], true) ? $_GET['p'] : 'mes';
 [$ini, $fim] = [
@@ -23,8 +24,18 @@ $base = "SELECT v.data_venda AS dia, 'E' AS tipo, CONCAT('Venda #', v.id, IF(c.n
 $ctrl = "
     UNION ALL
     SELECT b.data, 'C', CONCAT(b.motivo, ': pedido', IF(b.pedido_id IS NULL, '', CONCAT(' #', b.pedido_id)), ' – ', b.cliente_nome, IF(b.descricao IS NULL OR b.descricao = '', '', CONCAT(' (', b.descricao, ')'))), '', b.valor, b.id, b.pago, b.devolvido, b.quem, b.obs FROM pedido_baixas b";
+// Taxas dos pagamentos (Mercado Pago, maquininha) como saída, se ligado em Minha loja; o acréscimo pago pela cliente no cartão entra como entrada
+$taxasFluxo = config_get($pdo, 'taxas_fluxo', '1') === '1';
+$txs = "
+    UNION ALL
+    SELECT g.data_pagamento, 'E', CONCAT('Acréscimo do cartão – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.acrescimo, g.id, NULL, NULL, NULL, NULL
+      FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0 AND g.acrescimo > 0"
+    . ($taxasFluxo ? "
+    UNION ALL
+    SELECT g.data_pagamento, 'S', CONCAT('Taxa', IF(g.taxa_estimada = 1, ' (estimada)', ''), ' – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.taxa, g.id, NULL, NULL, NULL, NULL
+      FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0 AND g.taxa > 0" : '');
 try {
-    $s = $pdo->prepare("SELECT * FROM ($base $ctrl) m WHERE m.dia BETWEEN ? AND ? ORDER BY m.dia, m.tipo, m.ordem");
+    $s = $pdo->prepare("SELECT * FROM ($base $txs $ctrl) m WHERE m.dia BETWEEN ? AND ? ORDER BY m.dia, m.tipo, m.ordem");
     $s->execute([$ini, $fim]);
 } catch (Throwable) {   // banco ainda sem as colunas novas (a atualização roda sozinha no próximo acesso): lista como antes
     $s = $pdo->prepare("SELECT * FROM (SELECT * FROM (" . str_replace(["WHERE g.estornado = 0", ", NULL AS pago, NULL AS devolvido, NULL AS quem, NULL AS obs", ", NULL, NULL, NULL, NULL"], ["", "", ""], $base) . ") x) m WHERE m.dia BETWEEN ? AND ? ORDER BY m.dia, m.tipo, m.ordem");

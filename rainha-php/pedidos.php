@@ -6,8 +6,7 @@ require __DIR__ . '/includes/arte.php';
 require __DIR__ . '/includes/whats.php';
 require_once __DIR__ . '/includes/loja.php';
 require_once __DIR__ . '/includes/webpush.php';
-require_once __DIR__ . '/includes/mercadopago.php';
-require_once __DIR__ . '/includes/contas.php';
+require_once __DIR__ . '/includes/cartao.php';
 require_once __DIR__ . '/includes/cancelamento.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
@@ -204,8 +203,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         elseif (round($v * 100) > round($saldo * 100)) flash('O valor é maior que o saldo a receber (' . brl($saldo) . ').', 'danger');
         else {
             $forma = in_array(post('forma'), FORMAS, true) ? post('forma') : 'Pix';
-            $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$id, $v, $forma, post('data') ?: date('Y-m-d')]);
-            flash('Pagamento de ' . brl($v) . ' registrado.');
+            $tx = round((float)str_replace(',', '.', (string)post('taxa')), 2); if ($tx <= 0 || $tx >= $v) $tx = 0.0;   // taxa da maquininha (opcional)
+            $dia = preg_match('/^\d{4}-\d{2}-\d{2}$/', post('data')) ? post('data') : date('Y-m-d');
+            try {
+                if ($tx > 0) $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento, taxa, liquido) VALUES (?,?,?,?,?,?)')->execute([$id, $v, $forma, $dia, $tx, round($v - $tx, 2)]);
+                else $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$id, $v, $forma, $dia]);
+            } catch (Throwable) { $pdo->prepare('INSERT INTO pedido_pagamentos (pedido_id, valor, forma, data_pagamento) VALUES (?,?,?,?)')->execute([$id, $v, $forma, $dia]); }
+            flash('Pagamento de ' . brl($v) . ' registrado' . ($tx > 0 ? ' (taxa de ' . brl($tx) . ' no controle de taxas)' : '') . '.');
             push_avisar($pdo, $id, 'Pedido nº ' . $id . ': pagamento recebido', 'Recebemos ' . brl($v) . '. Toque para ver o comprovante.');
         }
     } elseif ($a === 'status' && in_array(post('status'), STATUS, true)) {
@@ -293,6 +297,9 @@ $artesCli = [];   // artes enviadas pelo cliente na loja online
 try { foreach ($pdo->query('SELECT id, pedido_id, rotulo, arquivo FROM pedido_artes ORDER BY id') as $a) $artesCli[$a['pedido_id']][] = $a; } catch (Throwable) {}
 $modelos = msg_modelos($pdo);
 $cfgw = config_wa($pdo);
+$cartUlt = [];   // pagamento com cartão mais recente de cada pedido
+try { foreach ($pdo->query('SELECT x.pedido_id, x.status, x.total, x.expira, x.criado_em, x.detalhe FROM pedido_cartao x JOIN (SELECT MAX(id) m FROM pedido_cartao GROUP BY pedido_id) u ON u.m = x.id') as $x) $cartUlt[$x['pedido_id']] = $x; } catch (Throwable) {}
+try { $cartLigado = cartao_cfg($pdo)['pronto']; } catch (Throwable) { $cartLigado = false; }
 $pixUlt = [];   // Pix mais recente de cada pedido (para mostrar a situação do link de pagamento)
 try { foreach ($pdo->query('SELECT x.pedido_id, x.status, x.valor, x.expira, x.criado_em, x.pago_em FROM pedido_pix x JOIN (SELECT MAX(id) m FROM pedido_pix GROUP BY pedido_id) u ON u.m = x.id') as $x) $pixUlt[$x['pedido_id']] = $x; } catch (Throwable) {}
 try { $pixLigado = mp_cfg($pdo)['pronto']; } catch (Throwable) { $pixLigado = false; }
@@ -318,9 +325,13 @@ if (!empty($_SESSION['avisar'])) {
 $pags = [];
 $telPedido = []; $nomePedido = [];
 foreach ($pedidos as $o) { $telPedido[$o['id']] = $o['telefone']; $nomePedido[$o['id']] = explode(' ', trim($o['cliente_nome']))[0]; }
-foreach ($pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id') as $g) {
+try { $listaPags = $pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento, taxa, taxa_estimada, acrescimo, liquido, liberacao, estornado FROM pedido_pagamentos ORDER BY data_pagamento, id')->fetchAll(); }
+catch (Throwable) { $listaPags = $pdo->query('SELECT id, pedido_id, valor, forma, data_pagamento FROM pedido_pagamentos ORDER BY data_pagamento, id')->fetchAll(); }   // banco ainda sem as colunas de taxa
+foreach ($listaPags as $g) {
     $link = comprovante_url($pdo, (int)$g['id']);   // link assinado: abre o comprovante sem login
     $pags[$g['pedido_id']][] = ['id' => (int)$g['id'], 'valor' => $g['valor'], 'forma' => $g['forma'], 'data' => $g['data_pagamento'], 'link' => $link,
+        'taxa' => isset($g['taxa']) ? (float)$g['taxa'] : null, 'est' => (int)($g['taxa_estimada'] ?? 0), 'acr' => (float)($g['acrescimo'] ?? 0), 'liq' => isset($g['liquido']) ? (float)$g['liquido'] : null,
+        'lib' => !empty($g['liberacao']) ? date('d/m/Y', strtotime((string)$g['liberacao'])) : '', 'libFut' => !empty($g['liberacao']) && $g['liberacao'] > date('Y-m-d'), 'dev' => (int)($g['estornado'] ?? 0),
         'wa' => wa_link($telPedido[$g['pedido_id']] ?? '', 'Olá, ' . ($nomePedido[$g['pedido_id']] ?? '') . '! Segue o comprovante do pagamento de ' . brl($g['valor']) . ' do pedido nº ' . $g['pedido_id'] . ': ' . $link)];
 }
 
@@ -416,6 +427,11 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
         <div class="pedido-selos"><?php if ($pgSt === 'Pago'): ?><span class="selo selo-ok" title="Pago pelo Pix da loja online (Mercado Pago)"><i class="bi bi-qr-code" aria-hidden="true"></i> Pix pago</span>
           <?php elseif ($pgSt === 'Aguardando'): ?><span class="selo selo-pend" title="A cliente gerou o Pix e ainda não pagou. O sistema confere sozinho."><i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando o Pix</span>
           <?php else: ?><span class="selo selo-neutro" title="A cliente pode gerar um novo Pix em Acompanhar pedido"><i class="bi bi-qr-code" aria-hidden="true"></i> <?= e(PIX_ROTULO[$pgSt] ?? 'Pix') ?></span><?php endif; ?></div>
+      <?php elseif (($o['pgto_forma'] ?? '') === 'Cartao'): ?>
+        <div class="pedido-selos"><?php if ($pgSt === 'Pago'): ?><span class="selo selo-ok" title="Pago com cartão pelo Mercado Pago"><i class="bi bi-credit-card" aria-hidden="true"></i> Cartão pago</span>
+          <?php elseif ($pgSt === 'Aguardando'): ?><span class="selo selo-pend" title="A cliente abriu o pagamento com cartão e ainda não concluiu. O sistema confere sozinho."><i class="bi bi-hourglass-split" aria-hidden="true"></i> Aguardando o cartão</span>
+          <?php elseif ($pgSt === 'Em análise'): ?><span class="selo selo-pend" title="O Mercado Pago está analisando o pagamento (ou o boleto ainda não compensou)"><i class="bi bi-hourglass-split" aria-hidden="true"></i> Cartão em análise</span>
+          <?php else: ?><span class="selo selo-neutro" title="A cliente pode pagar de novo pelo link de pagamento"><i class="bi bi-credit-card" aria-hidden="true"></i> <?= e(CARTAO_ROTULO[$pgSt] ?? 'Cartão') ?></span><?php endif; ?></div>
       <?php elseif (($o['pgto_forma'] ?? '') === 'Depois'): ?><div class="pedido-selos"><span class="selo selo-neutro" title="A cliente escolheu combinar o pagamento depois">Pagar depois</span></div><?php endif; ?>
       <?php if (($o['origem'] ?? '') === 'Site' && $o['status'] === 'Novo'): ?><div class="small text-secondary mt-2"><i class="bi bi-info-circle" aria-hidden="true"></i> Confirme os detalhes e o valor com a cliente e depois comece a produção.</div><?php endif; ?>
       <?php if ($pend): ?>
@@ -455,9 +471,9 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
             </form>
           </div>
           <?php if ($o['status'] !== 'Cancelado' && $o['valor'] > 0 && $saldo > 0.009):
-              $lk = pagar_url($pdo, (int)$o['id']); $pu = $pixUlt[$o['id']] ?? null;
-              $msgLk = 'Olá, ' . explode(' ', trim($o['cliente_nome']))[0] . '! Segue o link para pagar o seu pedido nº ' . $o['id'] . ' na ' . $cfgw['loja'] . ' (' . brl($saldo) . '). É só abrir, conferir o pedido e pagar com Pix: ' . $lk; ?>
-            <button class="btn btn-icon" aria-label="Link de pagamento do pedido de <?= e($o['cliente_nome']) ?>" title="Link de pagamento (Pix)" data-bs-toggle="modal" data-bs-target="#mLink" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'falta' => $saldo, 'link' => $lk, 'wa' => wa_link((string)$o['telefone'], $msgLk), 'tel' => strlen(so_digitos((string)$o['telefone'])) >= 8, 'pix' => $pu ? ['status' => $pu['status'], 'valor' => (float)$pu['valor'], 'expira' => $pu['expira'] ? date('d/m H:i', strtotime((string)$pu['expira'])) : '', 'criado' => date('d/m H:i', strtotime((string)$pu['criado_em']))] : null]) ?>"><i class="bi bi-link-45deg" aria-hidden="true"></i></button>
+              $lk = pagar_url($pdo, (int)$o['id']); $pu = $pixUlt[$o['id']] ?? null; $cu = $cartUlt[$o['id']] ?? null;
+              $msgLk = 'Olá, ' . explode(' ', trim($o['cliente_nome']))[0] . '! Segue o link para pagar o seu pedido nº ' . $o['id'] . ' na ' . $cfgw['loja'] . ' (' . brl($saldo) . '). É só abrir, conferir o pedido e pagar com ' . ($pixLigado && $cartLigado ? 'Pix ou cartão' : ($cartLigado ? 'cartão' : 'Pix')) . ': ' . $lk; ?>
+            <button class="btn btn-icon" aria-label="Link de pagamento do pedido de <?= e($o['cliente_nome']) ?>" title="Link de pagamento" data-bs-toggle="modal" data-bs-target="#mLink" data-json="<?= js(['cartao' => $cu ? ['status' => $cu['status'], 'total' => (float)$cu['total'], 'recusado' => $cu['detalhe'] === 'recusado', 'criado' => date('d/m H:i', strtotime((string)$cu['criado_em']))] : null, 'id' => $o['id'], 'cliente' => $o['cliente_nome'], 'falta' => $saldo, 'link' => $lk, 'wa' => wa_link((string)$o['telefone'], $msgLk), 'tel' => strlen(so_digitos((string)$o['telefone'])) >= 8, 'pix' => $pu ? ['status' => $pu['status'], 'valor' => (float)$pu['valor'], 'expira' => $pu['expira'] ? date('d/m H:i', strtotime((string)$pu['expira'])) : '', 'criado' => date('d/m H:i', strtotime((string)$pu['criado_em']))] : null]) ?>"><i class="bi bi-link-45deg" aria-hidden="true"></i></button>
           <?php endif; ?>
           <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos e comprovantes de <?= e($o['cliente_nome']) ?>" title="Pagamentos e comprovantes" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" title="Receber pagamento" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
@@ -567,7 +583,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
       <section class="ped-secao" id="secAcoes" hidden><h3><span class="num">6</span> Pagamento e ações</h3>
         <p class="small text-secondary">Para cobrar pelo Pix, envie o <b>link de pagamento</b>: a cliente abre, vê o pedido e paga na hora. O pagamento entra aqui sozinho.</p>
         <div class="d-flex flex-wrap gap-2 mb-3">
-          <button type="button" class="btn btn-primary" data-acao-ped="mLink"><i class="bi bi-link-45deg" aria-hidden="true"></i> Link de pagamento (Pix)</button>
+          <button type="button" class="btn btn-primary" data-acao-ped="mLink"><i class="bi bi-link-45deg" aria-hidden="true"></i> Link de pagamento</button>
           <button type="button" class="btn btn-outline-primary" data-acao-ped="mPag"><i class="bi bi-cash-coin" aria-hidden="true"></i> Receber pagamento</button>
           <button type="button" class="btn btn-outline-primary" data-acao-ped="mPags"><i class="bi bi-receipt" aria-hidden="true"></i> Pagamentos e comprovantes</button>
         </div>
@@ -585,6 +601,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
   <div class="row g-3">
     <div class="col-6"><label class="form-label" for="gForma">Forma</label><select class="form-select" id="gForma" name="forma"><?php foreach (FORMAS as $f): ?><option><?= $f ?></option><?php endforeach; ?></select></div>
     <div class="col-6"><label class="form-label" for="gData">Data</label><input class="form-control" id="gData" name="data" type="date" value="<?= date('Y-m-d') ?>"></div>
+    <div class="col-12"><label class="form-label" for="gTaxa">Taxa descontada (R$) <span class="text-secondary fw-normal">opcional</span></label><input class="form-control" id="gTaxa" name="taxa" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00"><div class="form-text">Ex.: a taxa da maquininha de cartão. Entra no controle de taxas de Minha loja → Pagamento.</div></div>
   </div>
 <?php modal_foot('Registrar pagamento'); delete_modal('Excluir pedido?'); ?>
 <div class="modal fade" id="mPags" tabindex="-1" aria-labelledby="mPagsT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
@@ -594,7 +611,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
 <div class="modal fade" id="mLink" tabindex="-1" aria-labelledby="mLinkT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down"><div class="modal-content">
   <div class="modal-header align-items-start"><div><h2 class="modal-title fs-5" id="mLinkT">Link de pagamento</h2><p class="small text-secondary mb-0" id="mLinkSub"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
   <div class="modal-body">
-    <p class="small">Envie este link para a cliente. Ela abre, confere o pedido e <?= $pixLigado ? 'gera o Pix na hora. Quando ela pagar, o pagamento entra sozinho no pedido, com comprovante.' : 'vê a chave Pix da loja para pagar e mandar o comprovante. <b>O Pix automático está desligado</b>: ligue em Minha loja → Pagamento para o pagamento entrar sozinho.' ?></p>
+    <p class="small">Envie este link para a cliente. Ela abre, confere o pedido e <?= $pixLigado || $cartLigado ? ($pixLigado && $cartLigado ? 'paga com Pix ou cartão' : ($pixLigado ? 'gera o Pix na hora' : 'paga com cartão no Mercado Pago')) . '. Quando ela pagar, o pagamento entra sozinho no pedido, com comprovante.' : 'vê a chave Pix da loja para pagar e mandar o comprovante. <b>O pagamento automático está desligado</b>: ligue o Pix ou o cartão em Minha loja → Pagamento para o pagamento entrar sozinho.' ?></p>
     <div class="valores-box mb-3"><div class="linha total"><span>Valor a cobrar</span><span id="lkFalta"></span></div></div>
     <label class="form-label" for="lkUrl">Link do pedido</label>
     <div class="input-group mb-3"><input class="form-control" id="lkUrl" readonly><button type="button" class="btn btn-primary" id="lkCopiar"><i class="bi bi-clipboard" aria-hidden="true"></i> Copiar</button></div>
@@ -606,6 +623,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
     <div class="form-text mb-3" id="lkSemTel" hidden>Este pedido não tem telefone: o WhatsApp abre para você escolher o contato.</div>
     <h3 class="fs-6">Situação do pagamento</h3>
     <div class="aviso-item" id="lkSit" style="cursor:default"></div>
+    <div class="aviso-item mt-2" id="lkSitC" style="cursor:default" hidden></div>
   </div>
 </div></div></div>
 <div class="modal fade" id="mArte" tabindex="-1" aria-labelledby="mArteT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
@@ -748,6 +766,14 @@ document.getElementById('mLink').addEventListener('show.bs.modal', ev => {   // 
   else if (px.status === 'Aguardando') linha('qr-code', 'ouro', 'Pix de ' + fmt(px.valor) + ' aguardando pagamento', 'Gerado em ' + px.criado + (px.expira ? ', vale até ' + px.expira : '') + '. O sistema confere sozinho e o pedido atualiza quando cair.');
   else if (px.status === 'Pago') linha('check-circle-fill', '', 'Último Pix pago', 'O pedido ainda tem ' + fmt(d.falta) + ' a pagar (o valor mudou depois). O link já cobra o que falta.');
   else linha('info-circle', '', 'Último Pix: ' + px.status.toLowerCase(), 'Gerado em ' + px.criado + '. Se a cliente abrir o link de novo, um novo Pix é gerado com o valor certo.');
+  const ct = d.cartao, bc = $('lkSitC'); bc.hidden = !ct;
+  if (ct) {
+    const t = {'Aguardando': 'Cartão: aguardando o pagamento', 'Em análise': 'Cartão: pagamento em análise no Mercado Pago', 'Pago': 'Cartão: último pagamento aprovado', 'Expirado': 'Cartão: o link expirou', 'Cancelado': 'Cartão: link substituído'}[ct.status] || ('Cartão: ' + ct.status);
+    bc.className = 'aviso-item mt-2 ' + (ct.status === 'Pago' ? '' : 'ouro');
+    bc.innerHTML = '<i class="bi bi-credit-card ico" aria-hidden="true"></i><span><b></b><span></span></span>';
+    bc.querySelector('b').textContent = t;
+    bc.querySelector('span span').textContent = 'Aberto em ' + ct.criado + ' (' + fmt(ct.total) + ').' + (ct.recusado ? ' A última tentativa foi recusada pelo banco.' : '') + (ct.status === 'Aguardando' || ct.status === 'Em análise' ? ' O sistema confere sozinho.' : '');
+  }
 });
 document.getElementById('mArte').addEventListener('show.bs.modal', ev => {
   document.getElementById('arteGrande').src = ev.relatedTarget.dataset.src;
@@ -770,7 +796,13 @@ document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   d.pags.forEach(p => {
     const row = document.createElement('div'); row.className = 'li';
     const info = document.createElement('span');
-    info.textContent = p.data.split('-').reverse().join('/') + ' · ' + p.forma + ' · ' + fmt(p.valor);
+    info.textContent = p.data.split('-').reverse().join('/') + ' · ' + p.forma + ' · ' + fmt(p.valor) + (p.dev ? ' (devolvido)' : '');
+    const det = [];
+    if (p.acr > 0) det.push('acréscimo ' + fmt(p.acr));
+    if (p.taxa !== null && p.taxa !== undefined) det.push('taxa ' + fmt(p.taxa) + (p.est ? ' (estimada)' : ''));
+    if (p.liq !== null && p.liq !== undefined) det.push('líquido ' + fmt(p.liq));
+    if (p.lib) det.push((p.libFut ? 'libera em ' : 'liberado em ') + p.lib);
+    if (det.length) { const sm = document.createElement('small'); sm.className = 'd-block text-secondary'; sm.textContent = det.join(' · '); info.append(sm); }
     const ac = document.createElement('span'); ac.className = 'd-flex gap-1';
     ac.innerHTML = '<a class="btn btn-icon" target="_blank" rel="noopener" href="' + p.link + '" aria-label="Ver o comprovante deste pagamento" title="Comprovante"><i class="bi bi-receipt" aria-hidden="true"></i></a><a class="btn btn-icon" target="_blank" rel="noopener" href="' + p.wa + '" aria-label="Enviar o comprovante pelo WhatsApp" title="Enviar comprovante no WhatsApp"><i class="bi bi-whatsapp" aria-hidden="true"></i></a>';
     const f = document.createElement('form'); f.method = 'post';
@@ -953,9 +985,9 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
   mostrar();
 })();
 </script>
-<?php $temPixAguardando = (bool)array_filter($pedidos, fn($o) => ($o['pgto_status'] ?? '') === 'Aguardando'); if ($temPixAguardando): ?>
+<?php $temPixAguardando = (bool)array_filter($pedidos, fn($o) => in_array($o['pgto_status'] ?? '', ['Aguardando', 'Em análise'], true)); if ($temPixAguardando || $cartLigado): ?>
 <script>
-// Há Pix aguardando pagamento: pergunta ao Mercado Pago (pelo servidor) ao abrir e a cada 30 s. Se algum foi pago, recarrega a tela.
+// Há pagamento online aguardando (ou cartão ligado): pergunta ao Mercado Pago (pelo servidor) ao abrir e a cada 30 s. Se algum foi pago, recarrega a tela.
 (() => {
   const csrf = <?= json_encode(csrf()) ?>;
   async function conferir(forcar) {

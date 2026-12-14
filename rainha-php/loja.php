@@ -8,8 +8,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && empty($_POST) && empty($_FI
 }
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
-require __DIR__ . '/includes/mercadopago.php';
-require __DIR__ . '/includes/contas.php';
+require __DIR__ . '/includes/cartao.php';
 
 try { $ativa = loja_ativa($pdo); $loja = config_wa($pdo)['loja']; }
 catch (Throwable) { $ativa = false; $loja = 'Rainha dos Personalizados'; }   // banco ainda sem atualização
@@ -53,16 +52,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (strlen($dig) < 10 || strlen($dig) > 13) $resp(false, 'Informe o telefone com DDD, por exemplo (98) 91234-5678.');
     if ($delivery && mb_strlen($endereco) < 10) $resp(false, 'Informe o endereço completo para a entrega (rua, número, bairro e cidade).');
     if (!$delivery) $endereco = '';
-    // Pagamento: "Pix" (pagar agora) ou "Depois" (combinar com a loja). O Pix só vale se estiver ligado e se todos os itens têm preço.
-    $cfgPix = mp_cfg($pdo);
+    // Pagamento: "Pix" ou "Cartao" (pagar agora) ou "Depois" (combinar com a loja). Só vale se estiver ligado e se todos os itens têm preço.
+    $cfgPix = mp_cfg($pdo); $cfgCart = cartao_cfg($pdo);
     $semPreco = false; foreach ($q['itens'] as $it) if ($it['unit'] <= 0) $semPreco = true;
     $pixPossivel = $cfgPix['pronto'] && !$semPreco && $q['total'] >= PIX_MINIMO;
-    $pgto = post('pgto') === 'Pix' ? 'Pix' : 'Depois';
+    $cartPossivel = $cfgCart['pronto'] && !$semPreco && $q['total'] >= CARTAO_MINIMO;
+    $pgto = in_array(post('pgto'), ['Pix', 'Cartao'], true) ? post('pgto') : 'Depois';
     $email = mb_strtolower(trim(mb_substr(post('email'), 0, 120)));
-    if ($pgto === 'Pix' && !$pixPossivel) $resp(false, 'O pagamento por Pix não está disponível para este pedido. Escolha pagar depois ou fale com a loja.');
-    if ($pgto !== 'Pix' && $pixPossivel && $cfgPix['obrigatorio']) $resp(false, 'Para finalizar, escolha pagar com Pix.');
+    if ($pgto === 'Pix' && !$pixPossivel) $resp(false, 'O pagamento por Pix não está disponível para este pedido. Escolha outra forma ou fale com a loja.');
+    if ($pgto === 'Cartao' && !$cartPossivel) $resp(false, 'O pagamento com cartão não está disponível para este pedido. Escolha outra forma ou fale com a loja.');
+    if ($pgto === 'Depois' && ($pixPossivel || $cartPossivel) && $cfgPix['obrigatorio']) $resp(false, 'Para finalizar, escolha pagar ' . ($pixPossivel && $cartPossivel ? 'com Pix ou cartão.' : ($pixPossivel ? 'com Pix.' : 'com cartão.')));
     if ($pgto === 'Pix' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $resp(false, 'Informe um e-mail válido. O Mercado Pago exige o e-mail para gerar o Pix.');
-    $pgtoGravar = $cfgPix['pronto'] ? $pgto : null;   // sem Pix ligado, o pedido segue como sempre
+    $pgtoGravar = $cfgPix['pronto'] || $cfgCart['pronto'] ? $pgto : null;   // sem pagamento online ligado, o pedido segue como sempre
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) $email = '';   // e-mail válido é guardado mesmo sem Pix: serve para pagar depois pelo acompanhamento
     // Conta opcional: quem entrou tem o pedido ligado à conta; quem marcou "salvar meus dados" cria a conta junto com o pedido
     $conta = null; $criarConta = false; $senhaNova = '';
@@ -91,7 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $it['arte'] = $arte; $itens[] = $it;
         $linhas[] = '• ' . $it['qtd'] . '× ' . $it['nome'] . ($it['unit'] > 0 ? '' : ' (valor a combinar)') . ($it['obs'] !== '' ? "\n   Personalização: " . $it['obs'] : '') . ($arte ? "\n   (cliente enviou arte)" : '');
     }
-    $extra = ($pgtoGravar === 'Pix' ? "Pagamento: PIX pelo site (Mercado Pago)\n" : '') . ($delivery ? 'Entrega: DELIVERY' . ($q['frete'] > 0 ? ' (frete ' . brl($q['frete']) . ')' : ' (frete grátis)') : 'Entrega: RETIRADA na loja')
+    $extra = ($pgtoGravar === 'Pix' ? "Pagamento: PIX pelo site (Mercado Pago)\n" : ($pgtoGravar === 'Cartao' ? "Pagamento: CARTÃO pelo site (Mercado Pago)\n" : '')) . ($delivery ? 'Entrega: DELIVERY' . ($q['frete'] > 0 ? ' (frete ' . brl($q['frete']) . ')' : ' (frete grátis)') : 'Entrega: RETIRADA na loja')
         . ($q['cupom_ok'] ? "\nCupom " . $q['cupom']['codigo'] . ': -' . brl($q['desconto']) : '');
     $desc = "Pedido feito pelo site\n" . implode("\n", $linhas) . ($obs !== '' ? "\nObservações: $obs" : '') . "\n" . $extra . ($delivery ? "\nEndereço: $endereco" : '');
     $contaId = null;
@@ -150,6 +151,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($g['ok']) $mais['pix'] = pix_para_json($g['pix']);
         else $mais['pix_erro'] = (string)$g['erro'];
     }
+    if ($pgtoGravar === 'Cartao') {   // abre o pagamento no Mercado Pago; se falhar, a cliente paga depois pelo link do pedido
+        $mais['pagar'] = pagar_url($pdo, $numero);
+        try { $g = mp_criar_cartao($pdo, $numero); } catch (Throwable) { $g = ['ok' => false, 'erro' => 'Não foi possível abrir o pagamento com cartão agora.']; }
+        if ($g['ok']) $mais['cartao'] = $g['url'];
+        else $mais['cartao_erro'] = (string)$g['erro'];
+    }
     $resp(true, 'Pedido recebido!', $mais);
 }
 
@@ -157,9 +164,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $produtos = $ativa ? loja_produtos($pdo) : [];
 $cfgE = loja_entrega_cfg($pdo);
 $cfgPixP = $ativa ? mp_cfg($pdo) : ['pronto' => false, 'obrigatorio' => false];
+try { $cfgCartP = $ativa ? cartao_cfg($pdo) : ['pronto' => false]; } catch (Throwable) { $cfgCartP = ['pronto' => false]; }
+$online = $cfgPixP['pronto'] || $cfgCartP['pronto'];
+$formasTxt = $cfgPixP['pronto'] && $cfgCartP['pronto'] ? 'com Pix ou cartão' : ($cfgPixP['pronto'] ? 'com Pix' : 'com cartão');
 try { $contasOn = $ativa && contas_ligadas($pdo); $contaAtual = $contasOn ? conta_atual($pdo) : null; } catch (Throwable) { $contasOn = false; $contaAtual = null; }
 $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'contas' => $contasOn, 'conta' => $contaAtual ? conta_publica($contaAtual) : null,
   'pix' => ['ativo' => (bool)$cfgPixP['pronto'], 'obrigatorio' => (bool)$cfgPixP['obrigatorio'], 'minimo' => PIX_MINIMO],
+  'cartao' => ['ativo' => (bool)$cfgCartP['pronto'], 'minimo' => CARTAO_MINIMO, 'parcelas' => (int)($cfgCartP['parcelas'] ?? 1), 'acrescimo' => (float)($cfgCartP['acrescimo'] ?? 0), 'debito' => (bool)($cfgCartP['debito'] ?? false)],
   'entrega' => ['retirada' => $cfgE['retirada'], 'delivery' => $cfgE['delivery'], 'frete' => $cfgE['frete'], 'gratis' => $cfgE['gratis'], 'infoRetirada' => $cfgE['info_retirada'], 'infoDelivery' => $cfgE['info_delivery']],
   'produtos' => array_map(fn($p) => [
     'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => preco_loja($p)['preco'], 'de' => preco_loja($p)['de'], 'ate' => preco_loja($p)['ate'],
@@ -196,6 +207,7 @@ loja_cabecalho($ativa ? 'loja' : '');
     </ol>
     <div class="lj-confianca">
       <?php if ($cfgPixP['pronto']): ?><span>✔ Pagamento por Pix com confirmação automática</span><?php endif; ?>
+      <?php if ($cfgCartP['pronto']): ?><span>✔ Cartão <?= $cfgCartP['parcelas'] > 1 ? 'em até ' . (int)$cfgCartP['parcelas'] . 'x ' : '' ?>pelo Mercado Pago</span><?php endif; ?>
       <?php if ($infoLoja['prazo'] !== ''): ?><span>✔ <?= e($infoLoja['prazo']) ?></span><?php endif; ?>
       <span>✔ <?= $cfgE['retirada'] && $cfgE['delivery'] ? 'Retirada na loja ou delivery' : ($cfgE['delivery'] ? 'Entrega por delivery' : 'Retirada na loja') ?></span>
     </div>
@@ -244,7 +256,7 @@ loja_cabecalho($ativa ? 'loja' : '');
   <section class="lj-secao" aria-labelledby="hDuvida">
     <div class="lj-secao-cab"><h2 id="hDuvida">Antes de pedir, tire a dúvida</h2></div>
     <div class="lj-como">
-      <div class="lj-como-card"><div class="icone" aria-hidden="true">💳</div><h3>Como pago?</h3><p><?= $cfgPixP['pronto'] ? 'Você pode pagar na hora com Pix (a confirmação é automática) ou combinar o pagamento depois com a loja.' : 'Você não paga nada agora. Depois do pedido, a loja confirma o valor e combina o pagamento com você.' ?></p></div>
+      <div class="lj-como-card"><div class="icone" aria-hidden="true">💳</div><h3>Como pago?</h3><p><?= $online ? 'Você pode pagar na hora ' . $formasTxt . ' (a confirmação é automática) ou combinar o pagamento depois com a loja.' : 'Você não paga nada agora. Depois do pedido, a loja confirma o valor e combina o pagamento com você.' ?></p></div>
       <div class="lj-como-card"><div class="icone" aria-hidden="true">⏱️</div><h3>Qual o prazo?</h3><p><?= $infoLoja['prazo'] !== '' ? e($infoLoja['prazo']) . '. ' : '' ?>Informamos a previsão de entrega ao confirmar o seu pedido, e você acompanha cada etapa pelo site.</p></div>
       <div class="lj-como-card"><div class="icone" aria-hidden="true">🚚</div><h3>Como recebo?</h3><p><?= $cfgE['retirada'] && $cfgE['delivery'] ? 'Você escolhe: retirar na loja ou receber por delivery' . ($cfgE['frete'] > 0 ? ' (frete ' . brl($cfgE['frete']) . ($cfgE['gratis'] > 0 ? ', grátis a partir de ' . brl($cfgE['gratis']) : '') . ')' : ' (sem custo de frete)') . '.' : ($cfgE['delivery'] ? 'Entregamos no seu endereço' . ($cfgE['frete'] > 0 ? ' (frete ' . brl($cfgE['frete']) . ')' : ' (sem custo de frete)') . '.' : 'Você retira o pedido na loja, sem custo de entrega.') ?></p></div>
     </div>
@@ -266,7 +278,7 @@ loja_cabecalho($ativa ? 'loja' : '');
               <div class="lj-det-texto" id="dtDetalhes" hidden></div>
               <ul class="lj-det-pontos list-unstyled small text-secondary mt-3 mb-0">
                 <li><i class="bi bi-brush" aria-hidden="true"></i> Personalizado do seu jeito: nome, tema, frase ou a sua própria arte.</li>
-                <li><i class="bi bi-cash-coin" aria-hidden="true"></i> <?= $cfgPixP['pronto'] ? 'Pague na hora com Pix ou combine o pagamento depois.' : 'Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.' ?></li>
+                <li><i class="bi bi-cash-coin" aria-hidden="true"></i> <?= $online ? 'Pague na hora ' . $formasTxt . ' ou combine o pagamento depois.' : 'Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.' ?></li>
               </ul>
             </div>
           </div>
@@ -368,6 +380,9 @@ loja_cabecalho($ativa ? 'loja' : '');
               <div class="d-grid gap-2" id="pgtoOpcoes">
                 <label class="lj-op" id="opPix"><input class="form-check-input" type="radio" name="pgto" value="Pix"><span class="flex-grow-1"><b class="d-flex align-items-center gap-2"><img class="lj-logo-pix" src="assets/pix.svg" alt="" width="26" height="26"> Pagar agora com Pix</b><small class="d-block text-secondary">Aparece o QR Code e a confirmação é automática</small>
                   <small class="lj-selo-mp d-flex align-items-center gap-1 mt-1"><i class="bi bi-lock-fill" aria-hidden="true"></i> Pagamento seguro, confirmado pelo <img src="assets/mercadopago.svg" alt="" width="20" height="20"> <b>Mercado Pago</b></small></span></label>
+                <label class="lj-op" id="opCartao"><input class="form-check-input" type="radio" name="pgto" value="Cartao"><span class="flex-grow-1"><b class="d-flex align-items-center gap-2"><i class="bi bi-credit-card-2-front fs-5" aria-hidden="true"></i> Pagar agora com cartão</b><small class="d-block text-secondary" id="opCartaoTxt">Crédito<?= ($cfgCartP['parcelas'] ?? 1) > 1 ? ' em até ' . (int)$cfgCartP['parcelas'] . 'x' : '' ?><?= !empty($cfgCartP['debito']) ? ' ou débito' : '' ?>, na página segura do Mercado Pago</small>
+                  <small class="d-block lj-parcelas" id="opCartaoAcr" hidden></small>
+                  <small class="lj-selo-mp d-flex align-items-center gap-1 mt-1"><i class="bi bi-lock-fill" aria-hidden="true"></i> Os dados do cartão ficam só com o <img src="assets/mercadopago.svg" alt="" width="20" height="20"> <b>Mercado Pago</b></small></span></label>
                 <label class="lj-op" id="opDepois"><input class="form-check-input" type="radio" name="pgto" value="Depois"><span><b><i class="bi bi-chat-heart" aria-hidden="true"></i> Combinar o pagamento depois</b><small class="d-block text-secondary">Confirmamos o pedido com você e combinamos o pagamento</small></span></label>
               </div>
             </fieldset>
@@ -401,6 +416,11 @@ loja_cabecalho($ativa ? 'loja' : '');
               <div class="alert alert-success mt-2 mb-0" id="okPixPago" role="status" hidden><i class="bi bi-check-circle-fill" aria-hidden="true"></i> <b>Pagamento confirmado!</b> Obrigada.</div>
             </div>
             <div class="alert alert-warning text-start small mt-3 mb-0" id="okPixErro" role="alert" hidden></div>
+            <div class="lj-cartao-ir text-start mt-3" id="okCartao" hidden>
+              <h4 class="fs-6 fw-bold mb-1"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i> Pagamento com cartão</h4>
+              <p class="small mb-2" id="okCartaoTxt" role="status"><span class="spinner-border spinner-border-sm" style="color:var(--magenta)" aria-hidden="true"></span> Levando você para a página segura do Mercado Pago…</p>
+              <a class="btn btn-primary w-100" id="okCartaoIr" href="#"><i class="bi bi-credit-card" aria-hidden="true"></i> Ir para o pagamento</a>
+            </div>
             <div class="alert alert-success text-start small mt-3 mb-0" id="okConta" role="status" hidden><i class="bi bi-person-check-fill" aria-hidden="true"></i> <b>Conta criada!</b> Da próxima vez seus dados já vêm preenchidos.</div>
             <p class="text-secondary small mt-2">Guarde este número. Com ele e o seu telefone você acompanha cada etapa do pedido.</p>
             <div class="d-grid gap-2 mt-3">

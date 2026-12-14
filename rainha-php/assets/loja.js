@@ -275,27 +275,37 @@
 
   /* ---------- Pagamento por Pix (só aparece se a loja ligou o Pix e se todos os itens têm preço) ---------- */
   const PX = D.pix || {ativo: false, minimo: 1};
+  const CT = D.cartao || {ativo: false, minimo: 1, acrescimo: 0};
   let ultimoTotal = 0;
   const pgtoAtual = () => (document.querySelector('input[name="pgto"]:checked') || {}).value || '';
-  const pixPossivel = () => PX.ativo && cart.length > 0 && cart.every(i => i.preco > 0) && ultimoTotal >= PX.minimo;
+  const todosComPreco = () => cart.length > 0 && cart.every(i => i.preco > 0);
+  const pixPossivel = () => PX.ativo && todosComPreco() && ultimoTotal >= PX.minimo;
+  const cartaoPossivel = () => CT.ativo && todosComPreco() && ultimoTotal >= CT.minimo;
   function montarPagamento() {
-    const ok = pixPossivel();
+    const okPix = pixPossivel(), okCart = cartaoPossivel(), ok = okPix || okCart;
     $('grpPgto').hidden = !ok;
+    $('opPix').hidden = !okPix; $('opCartao').hidden = !okCart;
     $('opDepois').hidden = ok && PX.obrigatorio;
-    if (ok) { if (!pgtoAtual() || (PX.obrigatorio && pgtoAtual() === 'Depois')) document.querySelector('input[name="pgto"][value="Pix"]').checked = true; }
-    else document.querySelectorAll('input[name="pgto"]').forEach(r => { r.checked = false; });
+    if (ok) {
+      const atual = document.querySelector('input[name="pgto"]:checked');
+      if (!atual || atual.closest('.lj-op').hidden) document.querySelector('input[name="pgto"][value="' + (okPix ? 'Pix' : 'Cartao') + '"]').checked = true;
+    } else document.querySelectorAll('input[name="pgto"]').forEach(r => { r.checked = false; });
+    const acr = okCart && CT.acrescimo > 0 ? Math.round(ultimoTotal * CT.acrescimo) / 100 : 0;
+    $('opCartaoAcr').hidden = !acr;
+    if (acr) $('opCartaoAcr').textContent = 'No cartão: ' + brl(ultimoTotal + acr) + ' (acréscimo de ' + String(CT.acrescimo).replace('.', ',') + '%)';
     document.querySelectorAll('#grpPgto .lj-op').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
-    const pix = ok && pgtoAtual() === 'Pix';
+    const pix = okPix && pgtoAtual() === 'Pix';
     $('grpEmail').hidden = !(pix || criarConta());
     $('grpEmail').querySelector('.form-text').textContent = pix ? 'O Mercado Pago exige o e-mail para gerar o Pix.' : 'Usado para entrar na sua conta.';
-    $('cartEnviar').querySelector('span').textContent = pix ? 'Finalizar e gerar o Pix' : 'Finalizar pedido';
+    $('cartEnviar').querySelector('span').textContent = pix ? 'Finalizar e gerar o Pix' : (okCart && pgtoAtual() === 'Cartao' ? 'Finalizar e pagar com cartão' : 'Finalizar pedido');
   }
   document.querySelectorAll('input[name="pgto"]').forEach(r => r.addEventListener('change', montarPagamento));
   let vigia = null;
   const pararVigia = () => { if (vigia) { clearTimeout(vigia); vigia = null; } };
+  let irCartao = null;
   function resetPix() {
-    pararVigia();
-    ['okPix', 'okPixErro', 'okPixPago'].forEach(id => { $(id).hidden = true; });
+    pararVigia(); if (irCartao) { clearTimeout(irCartao); irCartao = null; }
+    ['okPix', 'okPixErro', 'okPixPago', 'okCartao'].forEach(id => { $(id).hidden = true; });
     $('okPixImg').hidden = true; $('okPixCopia').parentElement.hidden = false; $('okPixInfo').hidden = false; $('okPixLabel').hidden = false;
   }
   function pixConfirmado() {   // some o QR Code e mostra a confirmação
@@ -303,6 +313,12 @@
   }
   function mostrarPix(j, tel) {
     resetPix();
+    if (j.cartao_erro) { $('okPixErro').textContent = j.cartao_erro + ' O seu pedido já foi recebido: toque em “Acompanhar meu pedido” para pagar com cartão depois.'; $('okPixErro').hidden = false; return; }
+    if (j.cartao) {   // vai para a página do Mercado Pago (e volta para o link do pedido com a confirmação)
+      $('okCartao').hidden = false; $('okCartaoIr').href = j.cartao;
+      irCartao = setTimeout(() => { location.href = j.cartao; }, 2500);
+      return;
+    }
     if (j.pix_erro) { $('okPixErro').textContent = j.pix_erro + ' O seu pedido já foi recebido: toque em “Acompanhar meu pedido” para gerar o Pix de novo.'; $('okPixErro').hidden = false; return; }
     if (!j.pix) return;
     const px = j.pix;

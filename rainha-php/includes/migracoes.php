@@ -6,6 +6,7 @@ declare(strict_types=1);
 function mg_existe(PDO $pdo, string $sql, array $p): bool { $s = $pdo->prepare($sql); $s->execute($p); return (bool)$s->fetchColumn(); }
 function mg_tem_tabela(PDO $pdo, string $t): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$t]); }
 function mg_tem_coluna(PDO $pdo, string $t, string $c): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, $c]); }
+function mg_tem_indice(PDO $pdo, string $t, string $i): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', [$t, $i]); }
 function mg_tem_fk(PDO $pdo, string $t, string $c): bool { return mg_existe($pdo, 'SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL', [$t, $c]); }
 function mg_rodar(PDO $pdo, array &$log, string $desc, string $sql): void {
     try { $pdo->exec($sql); $log[] = ['ok', $desc]; }
@@ -159,6 +160,16 @@ function lista_migracoes(): array {
             if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'estornado')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN estornado TINYINT(1) NOT NULL DEFAULT 0');
             if (!mg_tem_tabela($pdo, 'pedido_baixas')) $pdo->exec("CREATE TABLE pedido_baixas (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, descricao VARCHAR(250) NULL, valor DECIMAL(10,2) NOT NULL DEFAULT 0, pago DECIMAL(10,2) NOT NULL DEFAULT 0, devolvido TINYINT(1) NOT NULL DEFAULT 0, motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado', quem VARCHAR(10) NULL, obs VARCHAR(300) NULL, data DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_baixa_pedido (pedido_id), KEY idx_baixa_data (data)) ENGINE=InnoDB");
             if (!mg_tem_coluna($pdo, 'produtos', 'categoria')) $pdo->exec('ALTER TABLE produtos ADD COLUMN categoria VARCHAR(40) NULL');
+        }],
+        '2026-12-18_cartao_taxas' => ['Cartão pelo Mercado Pago (Checkout Pro) e controle de taxas dos pagamentos', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'pedido_cartao')) $pdo->exec("CREATE TABLE pedido_cartao (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, preferencia VARCHAR(80) NOT NULL, valor DECIMAL(10,2) NOT NULL, acrescimo DECIMAL(10,2) NOT NULL DEFAULT 0, total DECIMAL(10,2) NOT NULL, url VARCHAR(400) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'Aguardando', detalhe VARCHAR(60) NULL, mp_pagamento VARCHAR(30) NULL, expira DATETIME NULL, checado DATETIME NULL, pago_em DATETIME NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_cartao_pref (preferencia), KEY idx_cartao_pedido (pedido_id), FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE) ENGINE=InnoDB");
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'taxa')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN taxa DECIMAL(10,2) NULL');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'taxa_estimada')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN taxa_estimada TINYINT(1) NOT NULL DEFAULT 0');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'acrescimo')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN acrescimo DECIMAL(10,2) NOT NULL DEFAULT 0');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'liquido')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN liquido DECIMAL(10,2) NULL');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'parcelas')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN parcelas TINYINT NULL');
+            if (!mg_tem_coluna($pdo, 'pedido_pagamentos', 'liberacao')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD COLUMN liberacao DATE NULL');
+            if (!mg_tem_indice($pdo, 'pedido_pagamentos', 'idx_pag_mp')) $pdo->exec('ALTER TABLE pedido_pagamentos ADD KEY idx_pag_mp (mp_pagamento)');
         }],
     ];
 }

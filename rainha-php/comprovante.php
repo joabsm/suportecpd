@@ -55,6 +55,7 @@ loja_cabecalho('');
       <dt class="col-5">Cliente</dt><dd class="col-7 mb-1"><?= e($g['cliente_nome']) ?></dd>
       <dt class="col-5">Forma</dt><dd class="col-7 mb-1"><?= e($forma) ?></dd>
       <dt class="col-5">Data</dt><dd class="col-7 mb-1"><?= e($quando) ?></dd>
+      <?php if ((float)($g['acrescimo'] ?? 0) > 0): ?><dt class="col-5">Acréscimo do cartão</dt><dd class="col-7 mb-1"><?= brl($g['acrescimo']) ?> <span class="text-secondary">(total cobrado no cartão: <?= brl((float)$g['valor'] + (float)$g['acrescimo']) ?>)</span></dd><?php endif; ?>
       <?php if ($g['mp_pagamento']): ?><dt class="col-5">Código da transação</dt><dd class="col-7 mb-1 text-break"><?= e($g['mp_pagamento']) ?></dd><?php endif; ?>
       <?php if ($g['mp_order']): ?><dt class="col-5">Código da order (Mercado Pago)</dt><dd class="col-7 mb-1 text-break"><?= e($g['mp_order']) ?></dd><?php endif; ?>
     </dl>

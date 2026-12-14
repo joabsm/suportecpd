@@ -53,7 +53,7 @@ function loja_whats_link(PDO $pdo, string $texto): string {
 }
 /** Endereço público da loja (para mostrar e copiar no painel). */
 function loja_url(string $arquivo = 'loja.php'): string {
-    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';   // hospedagens com proxy (InfinityFree e outras)
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir . '/' . $arquivo;
 }

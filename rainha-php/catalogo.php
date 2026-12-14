@@ -5,8 +5,7 @@ require __DIR__ . '/includes/layout.php';
 
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
-require __DIR__ . '/includes/mercadopago.php';
-require __DIR__ . '/includes/contas.php';
+require __DIR__ . '/includes/cartao.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (post('acao') === 'loja_alternar') {   // interruptor "Loja aberta" da barra do topo
@@ -82,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash(post('ativo') === '1' ? 'Cupom ligado.' : 'Cupom desligado.'); go('catalogo.php#cupons');
     } elseif (post('acao') === 'pix_salvar') {
         $t = preg_replace('/\s+/', '', post('mp_token'));
-        if (post('mp_remover') === '1') { config_set($pdo, 'mp_token', ''); config_set($pdo, 'pix_ativo', '0'); flash('Access Token removido e Pix desligado.'); go('catalogo.php#pagamento'); }
+        if (post('mp_remover') === '1') { config_set($pdo, 'mp_token', ''); config_set($pdo, 'pix_ativo', '0'); config_set($pdo, 'cartao_ativo', '0'); flash('Access Token removido: Pix e cartão desligados.'); go('catalogo.php#pagamento'); }
         if ($t !== '' && !preg_match('/^(APP_USR|TEST)-[A-Za-z0-9_-]{20,250}$/', $t)) { flash('Esse Access Token parece incompleto ou errado. Ele começa com APP_USR- (ou TEST-). Copie de novo, inteiro, em Credenciais no painel do Mercado Pago.', 'danger'); go('catalogo.php#pagamento'); }
         if ($t !== '') config_set($pdo, 'mp_token', $t);
         $val = (int)post('pix_validade'); if (!isset(PIX_VALIDADES[$val])) $val = 60;
@@ -95,6 +94,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         elseif ($quer) flash('Pix ligado. Use “Testar conexão” para conferir.');
         else flash('Configuração do Pix salva (Pix desligado na loja).');
         go('catalogo.php#pagamento');
+    } elseif (post('acao') === 'cartao_salvar') {
+        $pct = function (string $campo, string $nome) {
+            $t = trim(str_replace(',', '.', post($campo)));
+            if ($t === '') return 0.0;
+            if (!is_numeric($t) || (float)$t < 0 || (float)$t > 30) { flash($nome . ': use um número entre 0 e 30 (por exemplo 4,99).', 'danger'); go('catalogo.php#cartao'); }
+            return round((float)$t, 2);
+        };
+        $acr = $pct('cartao_acrescimo', 'Acréscimo no cartão');
+        config_set($pdo, 'cartao_parcelas', (string)max(1, min(12, (int)post('cartao_parcelas'))));
+        $val = (int)post('cartao_validade'); if (!isset(CARTAO_VALIDADES[$val])) $val = 24;
+        config_set($pdo, 'cartao_validade', (string)$val);
+        config_set($pdo, 'cartao_debito', post('cartao_debito') === '1' ? '1' : '0');
+        config_set($pdo, 'cartao_boleto', post('cartao_boleto') === '1' ? '1' : '0');
+        config_set($pdo, 'cartao_acrescimo', (string)$acr);
+        $quer = post('cartao_ativo') === '1'; $tem = mp_token($pdo) !== '';
+        config_set($pdo, 'cartao_ativo', $quer && $tem ? '1' : '0');
+        if ($quer && !$tem) flash('Cole o Access Token do Mercado Pago (no quadro do Pix, acima) para ligar o cartão.', 'danger');
+        elseif ($quer) flash('Cartão ligado. A cliente já pode pagar com cartão na loja e no link de pagamento.');
+        else flash('Configuração do cartão salva (cartão desligado na loja).');
+        go('catalogo.php#cartao');
+    } elseif (post('acao') === 'taxas_salvar') {
+        foreach (['taxa_pix' => 'Taxa do Pix', 'taxa_cartao' => 'Taxa do cartão'] as $k => $nome) {
+            $t = trim(str_replace(',', '.', post($k)));
+            if ($t !== '' && (!is_numeric($t) || (float)$t < 0 || (float)$t > 30)) { flash($nome . ': use um número entre 0 e 30 (por exemplo 0,99).', 'danger'); go('catalogo.php#taxas'); }
+            config_set($pdo, $k, (string)($t === '' ? 0 : round((float)$t, 2)));
+        }
+        config_set($pdo, 'taxas_fluxo', post('taxas_fluxo') === '1' ? '1' : '0');
+        flash('Taxas salvas. Elas valem para os próximos pagamentos.'); go('catalogo.php#taxas');
+    } elseif (post('acao') === 'cartao_sincronizar') {
+        $r = cartao_sincronizar($pdo, 90, true);
+        if ($r['ok']) flash('Conferido com o Mercado Pago: ' . $r['vistos'] . ' pagamento(s) da loja nos últimos 90 dias' . ($r['novos'] ? ', ' . $r['novos'] . ' registrado(s) agora' : '') . ($r['estornos'] ? ', ' . $r['estornos'] . ' devolvido(s) ou contestado(s)' : '') . '. Taxas e datas de liberação atualizadas.');
+        else flash('Não consegui conferir com o Mercado Pago agora. Veja o último problema registrado no quadro do Pix.', 'danger');
+        go('catalogo.php' . (preg_match('/^\d{4}-\d{2}$/', post('m')) ? '?m=' . post('m') : '') . '#taxas');
     } elseif (post('acao') === 'pix_testar') {
         $r = mp_testar($pdo); flash($r['msg'], $r['ok'] ? 'success' : 'danger'); go('catalogo.php#pagamento');
     } elseif (post('acao') === 'contas_cfg') {
@@ -135,7 +167,20 @@ try {
 $pushSup = wp_suporte(); $pushInsc = 0; $pushUlt = '';
 try { $pushInsc = (int)$pdo->query('SELECT COUNT(*) FROM push_inscricoes')->fetchColumn(); $pushUlt = config_get($pdo, 'push_ultimo'); } catch (Throwable) {}
 $mpc = mp_cfg($pdo); $mpTok = mp_token($pdo); $pixUlt = config_get($pdo, 'pix_ultimo');
-$pixAguard = 0; $pixPagos = 0;
+$pixAguard = 0; $pixPagos = 0; $cfgCart = cartao_cfg($pdo); $cartAguard = 0; $cartPagos = 0;
+try { $cartAguard = (int)$pdo->query("SELECT COUNT(*) FROM pedido_cartao WHERE status IN ('Aguardando','Em análise')")->fetchColumn(); $cartPagos = (int)$pdo->query("SELECT COUNT(*) FROM pedido_cartao WHERE status='Pago'")->fetchColumn(); } catch (Throwable) {}
+// Controle de taxas: mês escolhido (?m=2026-12)
+$mesTx = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string)($_GET['m'] ?? '')) ? $_GET['m'] : date('Y-m');
+$iniTx = $mesTx . '-01'; $fimTx = date('Y-m-t', strtotime($iniTx));
+$txRes = ['linhas' => [], 'total' => ['n' => 0, 'bruto' => 0, 'taxa' => 0, 'acrescimo' => 0, 'liquido' => 0, 'a_liberar' => 0, 'estimadas' => 0]]; $txUlt = []; $aLiberarTudo = 0.0;
+try {
+    $txRes = taxas_resumo($pdo, $iniTx, $fimTx);
+    $q = $pdo->prepare("SELECT g.*, p.cliente_nome FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.data_pagamento BETWEEN ? AND ? AND (g.mp_pagamento IS NOT NULL OR g.mp_order IS NOT NULL OR g.taxa IS NOT NULL) ORDER BY g.data_pagamento DESC, g.id DESC LIMIT 12");
+    $q->execute([$iniTx, $fimTx]); $txUlt = $q->fetchAll();
+    $aLiberarTudo = (float)$pdo->query('SELECT COALESCE(SUM(COALESCE(liquido, valor + acrescimo - COALESCE(taxa, 0))), 0) FROM pedido_pagamentos WHERE estornado = 0 AND liberacao > CURDATE()')->fetchColumn();
+} catch (Throwable) {}
+$mesesTx = []; for ($i = 0; $i < 12; $i++) { $t = strtotime(date('Y-m-01') . " -$i months"); $mesesTx[date('Y-m', $t)] = ucfirst(['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][(int)date('n', $t) - 1]) . ' de ' . date('Y', $t); }
+$pctTxt = fn(float $v) => rtrim(rtrim(number_format($v, 2, ',', ''), '0'), ',');
 try { $pixAguard = (int)$pdo->query("SELECT COUNT(*) FROM pedido_pix WHERE status='Aguardando'")->fetchColumn(); $pixPagos = (int)$pdo->query("SELECT COUNT(*) FROM pedido_pix WHERE status='Pago'")->fetchColumn(); } catch (Throwable) {}
 $emPromo = array_filter($todos, fn($p) => preco_loja($p, $hoje)['de'] !== null);
 $lista = array_values(array_filter($todos, fn($p) => (int)$p['no_catalogo'] === 1));
@@ -155,7 +200,7 @@ page_start('Minha loja', 'catalogo');
   <li class="nav-item" role="presentation"><button class="nav-link" id="tab-produtos" data-bs-toggle="tab" data-bs-target="#aba-produtos" type="button" role="tab" aria-controls="aba-produtos" aria-selected="false"><i class="bi bi-grid" aria-hidden="true"></i> Produtos<span class="badge text-bg-light border ms-1"><?= count($lista) ?></span></button></li>
   <li class="nav-item" role="presentation"><button class="nav-link" id="tab-entrega" data-bs-toggle="tab" data-bs-target="#aba-entrega" type="button" role="tab" aria-controls="aba-entrega" aria-selected="false"><i class="bi bi-truck" aria-hidden="true"></i> Entrega e frete</button></li>
   <li class="nav-item" role="presentation"><button class="nav-link" id="tab-promocoes" data-bs-toggle="tab" data-bs-target="#aba-promocoes" type="button" role="tab" aria-controls="aba-promocoes" aria-selected="false"><i class="bi bi-tags" aria-hidden="true"></i> Promoções<span class="badge text-bg-light border ms-1"><?= count($emPromo) ?></span></button></li>
-  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-pagamento" data-bs-toggle="tab" data-bs-target="#aba-pagamento" type="button" role="tab" aria-controls="aba-pagamento" aria-selected="false"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagamento</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" id="tab-pagamento" data-bs-toggle="tab" data-bs-target="#aba-pagamento" type="button" role="tab" aria-controls="aba-pagamento" aria-selected="false"><i class="bi bi-wallet2" aria-hidden="true"></i> Pagamento</button></li>
   <li class="nav-item" role="presentation"><button class="nav-link" id="tab-contas" data-bs-toggle="tab" data-bs-target="#aba-contas" type="button" role="tab" aria-controls="aba-contas" aria-selected="false"><i class="bi bi-people" aria-hidden="true"></i> Contas<span class="badge text-bg-light border ms-1"><?= count($contas) ?></span></button></li>
   <li class="nav-item" role="presentation"><button class="nav-link" id="tab-imagem" data-bs-toggle="tab" data-bs-target="#aba-imagem" type="button" role="tab" aria-controls="aba-imagem" aria-selected="false"><i class="bi bi-image" aria-hidden="true"></i> Imagem do catálogo</button></li>
 </ul>
@@ -337,13 +382,13 @@ document.getElementById('mPromo').addEventListener('show.bs.modal', ev => {
     <div class="col-12 col-md-6">
       <label class="form-label mb-1" for="mpToken">Access Token de produção do Mercado Pago</label>
       <input class="form-control" id="mpToken" name="mp_token" type="password" autocomplete="new-password" spellcheck="false" placeholder="<?= $mpTok !== '' ? 'Já salvo (termina em ' . e(substr($mpTok, -4)) . '). Cole outro só para trocar.' : 'APP_USR-...' ?>">
-      <div class="form-text">No painel do Mercado Pago: Suas integrações → sua aplicação → Credenciais de produção → Access Token. Fica guardado só no banco deste sistema e nunca aparece na tela. Para testes, use o Access Token de teste.</div>
-      <?php if ($mpTok !== ''): ?><div class="form-check mt-1"><input class="form-check-input" type="checkbox" id="mpRem" name="mp_remover" value="1"><label class="form-check-label small" for="mpRem">Remover o Access Token e desligar o Pix</label></div><?php endif; ?>
+      <div class="form-text">No painel do Mercado Pago: Suas integrações → sua aplicação → Credenciais de produção → Access Token. Fica guardado só no banco deste sistema e nunca aparece na tela. Para testes, use o Access Token de teste. O mesmo Access Token vale para o Pix e para o cartão.</div>
+      <?php if ($mpTok !== ''): ?><div class="form-check mt-1"><input class="form-check-input" type="checkbox" id="mpRem" name="mp_remover" value="1"><label class="form-check-label small" for="mpRem">Remover o Access Token e desligar o Pix e o cartão</label></div><?php endif; ?>
     </div>
     <div class="col-12 col-md-6">
       <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="pixAtivo" name="pix_ativo" value="1"<?= $mpc['ativo'] ? ' checked' : '' ?>><label class="form-check-label" for="pixAtivo">Oferecer Pix na loja</label></div>
-      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="pixObr" name="pix_obrigatorio" value="1"<?= $mpc['obrigatorio'] ? ' checked' : '' ?>><label class="form-check-label" for="pixObr">Exigir pagamento por Pix</label></div>
-      <div class="form-text">Se ligado, o cliente só finaliza pagando com Pix. Pedidos com item “a combinar” (sem preço) continuam sendo combinados depois.</div>
+      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="pixObr" name="pix_obrigatorio" value="1"<?= $mpc['obrigatorio'] ? ' checked' : '' ?>><label class="form-check-label" for="pixObr">Exigir pagamento na hora (Pix ou cartão)</label></div>
+      <div class="form-text">Se ligado, o cliente só finaliza pagando com Pix ou cartão (o que estiver ligado). Pedidos com item “a combinar” (sem preço) continuam sendo combinados depois.</div>
       <label class="form-label small mt-2 mb-1" for="pixVal">O Pix vale por</label>
       <select class="form-select" id="pixVal" name="pix_validade" style="max-width:220px"><?php foreach (PIX_VALIDADES as $m => $rot): ?><option value="<?= $m ?>"<?= $mpc['validade'] === $m ? ' selected' : '' ?>><?= e($rot) ?></option><?php endforeach; ?></select>
     </div>
@@ -356,6 +401,72 @@ document.getElementById('mPromo').addEventListener('show.bs.modal', ev => {
     <code class="user-select-all"><?= e(loja_url('mp_webhook.php')) ?></code>
     <p class="text-secondary mt-2 mb-0">Hospedagens gratuitas como o InfinityFree bloqueiam esse tipo de aviso. Nelas, use só a conferência automática.</p>
   </details>
+</section>
+
+<section class="cardx mb-3" id="cartao" aria-labelledby="hCart">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
+    <h2 class="fs-5 fw-bold mb-0" id="hCart"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i> Cartão de crédito e débito <span class="text-secondary fw-normal fs-6">(Mercado Pago Checkout Pro <img src="assets/mercadopago.svg" alt="" width="22" height="22" class="align-text-bottom">)</span>
+      <?php if ($cfgCart['pronto']): ?><span class="badge text-bg-success ms-1">Ligado</span><?php elseif (!$cfgCart['curl']): ?><span class="badge text-bg-danger ms-1">cURL desligado no servidor</span><?php elseif (!$cfgCart['token']): ?><span class="badge text-bg-warning ms-1">Falta o Access Token</span><?php else: ?><span class="badge text-bg-secondary ms-1">Desligado</span><?php endif; ?></h2>
+    <?php if ($cartAguard || $cartPagos): ?><span class="small text-secondary"><?= $cartPagos ?> pago(s) · <?= $cartAguard ?> aguardando</span><?php endif; ?>
+  </div>
+  <p class="text-secondary small mb-3">A cliente toca em <b>Pagar com cartão</b> (na loja, no acompanhamento ou no link de pagamento), paga na página segura do Mercado Pago e volta para a loja com a confirmação. <b>Os dados do cartão nunca passam por este sistema.</b> Se ela fechar a página antes de voltar, o sistema confere sozinho quando você abre <a href="pedidos.php">Pedidos</a>. Funciona no InfinityFree: não precisa do aviso automático.</p>
+  <form method="post" class="row g-3">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="cartao_salvar">
+    <div class="col-12 col-md-6">
+      <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="cartAtivo" name="cartao_ativo" value="1"<?= $cfgCart['ativo'] ? ' checked' : '' ?>><label class="form-check-label" for="cartAtivo">Oferecer cartão na loja e nos links de pagamento</label></div>
+      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="cartDeb" name="cartao_debito" value="1"<?= $cfgCart['debito'] ? ' checked' : '' ?>><label class="form-check-label" for="cartDeb">Aceitar cartão de débito</label></div>
+      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="cartBol" name="cartao_boleto" value="1"<?= $cfgCart['boleto'] ? ' checked' : '' ?>><label class="form-check-label" for="cartBol">Aceitar boleto</label></div>
+      <div class="form-text">O boleto pode levar até 3 dias úteis para compensar: até lá o pedido fica “em análise”. O saldo da conta Mercado Pago da cliente sempre aparece como opção (o Mercado Pago não deixa tirar).</div>
+      <label class="form-label small mt-3 mb-1" for="cartVal">O link de pagamento vale por</label>
+      <select class="form-select" id="cartVal" name="cartao_validade" style="max-width:220px"><?php foreach (CARTAO_VALIDADES as $h => $rot): ?><option value="<?= $h ?>"<?= $cfgCart['validade'] === $h ? ' selected' : '' ?>><?= e($rot) ?></option><?php endforeach; ?></select>
+    </div>
+    <div class="col-12 col-md-6">
+      <label class="form-label mb-1" for="cartParc">Parcelar no crédito em até</label>
+      <select class="form-select" id="cartParc" name="cartao_parcelas" style="max-width:220px"><?php for ($i = 1; $i <= 12; $i++): ?><option value="<?= $i ?>"<?= $cfgCart['parcelas'] === $i ? ' selected' : '' ?>><?= $i === 1 ? 'Só à vista (1x)' : $i . 'x' ?></option><?php endfor; ?></select>
+      <div class="form-text">Os juros do parcelamento seguem o que está configurado na sua conta do Mercado Pago (por padrão, quem parcela paga os juros). Se você oferecer parcelas sem juros por lá, a taxa fica com você.</div>
+      <label class="form-label mt-3 mb-1" for="cartAcr">Acréscimo no cartão (%) <span class="text-secondary fw-normal">opcional</span></label>
+      <div class="input-group" style="max-width:220px"><input class="form-control" id="cartAcr" name="cartao_acrescimo" inputmode="decimal" placeholder="0" value="<?= $cfgCart['acrescimo'] > 0 ? e($pctTxt($cfgCart['acrescimo'])) : '' ?>"><span class="input-group-text">%</span></div>
+      <div class="form-text">Repassa a taxa do cartão para a cliente: um pedido de R$ 100,00 com 5% fica R$ 105,00 no cartão (o Pix continua R$ 100,00). A lei permite preço diferente por forma de pagamento (Lei 13.455/2017), desde que a cliente veja o valor antes de pagar: o sistema mostra o valor com acréscimo antes de ela ir para o Mercado Pago.</div>
+    </div>
+    <div class="col-12"><button class="btn btn-primary">Salvar cartão</button></div>
+  </form>
+</section>
+
+<section class="cardx mb-3" id="taxas" aria-labelledby="hTaxas">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <h2 class="fs-5 fw-bold mb-0" id="hTaxas"><i class="bi bi-percent" aria-hidden="true"></i> Taxas e recebimentos</h2>
+    <form method="get" action="catalogo.php#taxas" class="d-flex gap-2 align-items-center"><label class="visually-hidden" for="txMes">Mês</label>
+      <select class="form-select form-select-sm" id="txMes" name="m" onchange="this.form.action='catalogo.php#taxas';this.form.submit()"><?php foreach ($mesesTx as $k => $rot): ?><option value="<?= $k ?>"<?= $k === $mesTx ? ' selected' : '' ?>><?= e($rot) ?></option><?php endforeach; ?></select></form>
+  </div>
+  <p class="text-secondary small mb-3">Pagamentos pela loja (Pix e cartão) e os que você registrou com taxa (ex.: maquininha). A taxa do cartão vem do Mercado Pago; a do Pix é calculada pela % abaixo.</p>
+  <?php $tt = $txRes['total']; ?>
+  <div class="totais-linha">
+    <div class="total-chip">Recebido<b><?= brl($tt['bruto']) ?></b></div>
+    <div class="total-chip">Taxas<b class="text-danger"><?= brl($tt['taxa']) ?></b></div>
+    <div class="total-chip">Líquido<b class="text-success"><?= brl($tt['liquido']) ?></b></div>
+    <div class="total-chip" title="Dinheiro de cartão que o Mercado Pago ainda vai liberar (todos os meses)">A liberar<b><?= brl($aLiberarTudo) ?></b></div>
+    <?php if ($tt['acrescimo'] > 0): ?><div class="total-chip" title="Acréscimo pago pelas clientes no cartão">Acréscimos<b><?= brl($tt['acrescimo']) ?></b></div><?php endif; ?>
+  </div>
+  <?php if ($txRes['linhas']): ?>
+  <div class="table-responsive"><table class="table table-sm align-middle small mb-2">
+    <thead><tr><th scope="col">Forma</th><th scope="col" class="text-end">Qtd.</th><th scope="col" class="text-end">Recebido</th><th scope="col" class="text-end">Taxa</th><th scope="col" class="text-end">% média</th><th scope="col" class="text-end">Líquido</th></tr></thead>
+    <tbody><?php foreach ($txRes['linhas'] as $l): ?><tr><td><?= e($l['forma']) ?><?= (int)$l['estimadas'] > 0 ? ' <span class="text-secondary" title="Taxa estimada pela % configurada">*</span>' : '' ?></td><td class="text-end"><?= (int)$l['n'] ?></td><td class="text-end"><?= brl($l['bruto']) ?></td><td class="text-end text-danger"><?= brl($l['taxa']) ?></td><td class="text-end"><?= (float)$l['bruto'] > 0 ? e($pctTxt((float)$l['taxa'] / (float)$l['bruto'] * 100)) . '%' : '–' ?></td><td class="text-end"><?= brl($l['liquido']) ?></td></tr><?php endforeach; ?></tbody>
+  </table></div>
+  <?php if ($tt['estimadas'] > 0): ?><p class="small text-secondary mb-2">* Taxa estimada pela % configurada (o Mercado Pago não informou o valor exato).</p><?php endif; ?>
+  <details class="small mb-3"><summary>Últimos pagamentos do mês</summary>
+    <ul class="list-unstyled mt-2 mb-0"><?php foreach ($txUlt as $g): ?><li class="d-flex flex-wrap justify-content-between gap-2 py-1 border-bottom"><span><?= dt($g['data_pagamento']) ?> · <a href="pedidos.php#ped-<?= (int)$g['pedido_id'] ?>">Pedido #<?= (int)$g['pedido_id'] ?></a> · <?= e($g['cliente_nome']) ?> · <?= e($g['forma']) ?><?= (int)$g['estornado'] ? ' <span class="selo selo-neutro">devolvido</span>' : '' ?></span>
+      <span><?= brl((float)$g['valor'] + (float)$g['acrescimo']) ?><?= $g['taxa'] !== null ? ' · taxa ' . brl($g['taxa']) : '' ?><?= $g['liberacao'] ? ($g['liberacao'] > date('Y-m-d') ? ' · libera ' . dt($g['liberacao']) : ' · liberado') : '' ?></span></li><?php endforeach; ?></ul>
+  </details>
+  <?php else: ?><p class="text-secondary small">Nenhum pagamento com taxa neste mês.</p><?php endif; ?>
+  <form method="post" class="row g-3 align-items-end">
+    <?= csrf_field() ?><input type="hidden" name="acao" value="taxas_salvar">
+    <div class="col-6 col-md-3"><label class="form-label small mb-1" for="txPix">Taxa do Pix (%)</label><div class="input-group"><input class="form-control" id="txPix" name="taxa_pix" inputmode="decimal" placeholder="0" value="<?= $cfgCart['taxa_pix'] > 0 ? e($pctTxt($cfgCart['taxa_pix'])) : '' ?>"><span class="input-group-text">%</span></div></div>
+    <div class="col-6 col-md-3"><label class="form-label small mb-1" for="txCart">Taxa do cartão (%)</label><div class="input-group"><input class="form-control" id="txCart" name="taxa_cartao" inputmode="decimal" placeholder="0" value="<?= $cfgCart['taxa_cartao'] > 0 ? e($pctTxt($cfgCart['taxa_cartao'])) : '' ?>"><span class="input-group-text">%</span></div></div>
+    <div class="col-12 col-md-6"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="txFluxo" name="taxas_fluxo" value="1"<?= $cfgCart['taxas_fluxo'] ? ' checked' : '' ?>><label class="form-check-label" for="txFluxo">Mostrar as taxas como saída no Fluxo de caixa</label></div></div>
+    <div class="col-12"><div class="form-text mt-0">Confira as suas taxas no painel do Mercado Pago. A taxa do cartão aqui só é usada se o Mercado Pago não informar o valor exato do pagamento.</div></div>
+    <div class="col-12 d-flex flex-wrap gap-2"><button class="btn btn-primary">Salvar taxas</button></div>
+  </form>
+  <form method="post" class="mt-2"><?= csrf_field() ?><input type="hidden" name="acao" value="cartao_sincronizar"><input type="hidden" name="m" value="<?= e($mesTx) ?>"><button class="btn btn-outline-primary btn-sm"<?= $mpc['token'] ? '' : ' disabled' ?>><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Conferir pagamentos com o Mercado Pago (90 dias)</button><div class="form-text">Registra pagamentos com cartão de clientes que não voltaram para a loja, atualiza taxas e liberação e mostra devoluções e contestações.</div></form>
 </section>
 
 </div>

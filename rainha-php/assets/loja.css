@@ -311,3 +311,11 @@ body.loja :focus-visible{outline:3px solid rgba(194,51,106,.45)!important;outlin
 }
 @media (max-width:575.98px){.loja .modal-body{padding:10px 18px 16px}.loja .modal-header{padding:18px 18px 6px}.loja .modal-footer{padding-left:18px;padding-right:18px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}.lj-card:hover{transform:none}}
+
+/* v1.0.14: pagamento com cartão (Mercado Pago Checkout Pro) */
+.lj-cartao-op{margin-top:1rem}
+.lj-cartao-op.com-pix{margin-top:1.25rem}
+.lj-ou{display:flex;align-items:center;gap:10px;margin:0 0 1rem;color:#8a7a82;font-size:.8rem;text-transform:uppercase;letter-spacing:.08em}
+.lj-ou::before,.lj-ou::after{content:"";flex:1;height:1px;background:#ecdcd3}
+.lj-op .lj-parcelas{font-size:.78rem;color:#6b5b62}
+.lj-cartao-ir{border:1px solid #ecdcd3;border-radius:14px;padding:14px;background:#fff8f3}

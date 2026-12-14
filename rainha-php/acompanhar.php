@@ -4,8 +4,7 @@ define('PUBLICA', 1);
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
-require __DIR__ . '/includes/mercadopago.php';
-require __DIR__ . '/includes/contas.php';
+require __DIR__ . '/includes/cartao.php';
 require __DIR__ . '/includes/cancelamento.php';
 
 $loja = 'Rainha dos Personalizados';
@@ -49,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
                             if (loja_limite_estourou($pdo, 'pix', 8, 60)) $pixErro = 'Você pediu muitos Pix em pouco tempo. Aguarde alguns minutos ou fale conosco pelo WhatsApp.';
                             else { loja_limite_marcar($pdo, 'pix'); $g = mp_novo_pix($pdo, $numero); if ($g['ok']) $pixMsg = 'Pronto! Este é o seu Pix.'; else $pixErro = (string)$g['erro']; }
                         }
-                    } elseif ($r['pgto_status'] === 'Aguardando') mp_conferir_pedido($pdo, $numero);
+                    } elseif (in_array($r['pgto_status'], ['Aguardando', 'Em análise'], true)) mp_conferir_online($pdo, $numero);
                     $s->execute([$numero]); $r = $s->fetch();
                 } catch (Throwable) { /* o acompanhamento continua funcionando sem o Pix */ }
                 if (post('acao') === 'cancelar_pedido') {   // a cliente cancela (pedido ainda sem pagamento e sem produção) ou pede o cancelamento à loja
@@ -125,7 +124,8 @@ loja_cabecalho('acompanhar');
       $saldo = round((float)$o['valor'] - (float)$o['pago'], 2);
       $cancelado = $o['status'] === 'Cancelado';
       $pagoEstornado = 0.0; try { $eq = $pdo->prepare('SELECT COALESCE(SUM(valor),0) FROM pedido_pagamentos WHERE pedido_id = ? AND estornado = 1'); $eq->execute([$numero]); $pagoEstornado = (float)$eq->fetchColumn(); } catch (Throwable) {}
-      $pixPronto = false; try { $pixPronto = mp_cfg($pdo)['pronto']; } catch (Throwable) {}
+      $pixPronto = false; $cfgCart = ['pronto' => false, 'parcelas' => 1, 'acrescimo' => 0]; $ct = null;
+      try { $pixPronto = mp_cfg($pdo)['pronto']; $cfgCart = cartao_cfg($pdo); $ct = cartao_do_pedido($pdo, (int)$o['id']); } catch (Throwable) {}
       $stPix = $px ? ($px['status'] === 'Aguardando' && pix_vencido($px) ? 'Expirado' : $px['status']) : ((string)$o['pgto_status'] ?: '');
   ?>
   <section class="lj-cartao" aria-labelledby="hPed" data-pag="<?= e(number_format((float)$o['valor'], 2, '.', '') . '|' . number_format((float)$o['pago'], 2, '.', '') . '|' . $stPix) ?>" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-canc="<?= e(pedido_cancel_pendente($o) ? 'pedido' : substr(md5((string)($o['cancel_resposta'] ?? '')), 0, 6)) ?>" data-numero="<?= (int)$o['id'] ?>" data-arte="<?= e(($o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true)) ? $o['arte_status'] . substr((string)$o['arte_arquivo'], 0, 8) : '') ?>">
@@ -183,18 +183,20 @@ loja_cabecalho('acompanhar');
       $pixAntigo = $px && $stPix === 'Aguardando' && !$pixAtual;                                    // o valor do pedido mudou depois que ele foi gerado
       $imgPix = $px ? pix_img_src($px) : '';
       $podePix = $pixPronto && $saldo >= PIX_MINIMO;
+      $podeCartao = $cfgCart['pronto'] && $saldo >= CARTAO_MINIMO;
+      $cartAnalise = $ct && $ct['status'] === 'Em análise';
       $corPix = $saldo <= 0.009 && $o['valor'] > 0 ? 'success' : ($pixAtual ? 'warning' : 'secondary');
       if ($temPag && !$cancelado):
   ?>
   <section class="lj-cartao" id="secPix" aria-labelledby="hPix" data-pix="<?= e($stPix) ?>">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
       <h2 id="hPix"><i class="bi bi-wallet2" aria-hidden="true"></i> Pagamento</h2>
-      <span class="lj-selo-status <?= $corPix === 'success' ? 'selo-pago' : 'selo-pendente' ?>"><?= $o['valor'] <= 0 ? 'Valor a combinar' : ($saldo <= 0.009 ? 'Pago' : ($pixAtual ? 'Aguardando o Pix' : ($o['pago'] > 0 ? 'Pagamento parcial' : 'A pagar'))) ?></span>
+      <span class="lj-selo-status <?= $corPix === 'success' ? 'selo-pago' : 'selo-pendente' ?>"><?= $o['valor'] <= 0 ? 'Valor a combinar' : ($saldo <= 0.009 ? 'Pago' : ($pixAtual ? 'Aguardando o Pix' : ($cartAnalise ? 'Pagamento em análise' : ($o['pago'] > 0 ? 'Pagamento parcial' : 'A pagar')))) ?></span>
     </div>
     <?php if ($pixMsg): ?><div class="alert alert-success py-2" role="status"><?= e($pixMsg) ?></div><?php endif; ?>
     <?php if ($pixErro): ?><div class="alert alert-danger py-2" role="alert"><?= e($pixErro) ?></div><?php endif; ?>
     <?php if ($o['valor'] <= 0): ?>
-      <p class="mb-0 small text-secondary">O valor deste pedido ainda será confirmado pela loja. Quando ele for definido, aparece aqui e você poderá pagar por Pix<?= $pixPronto ? '' : ' ou combinar o pagamento com a loja' ?>. Esta página se atualiza sozinha.</p>
+      <p class="mb-0 small text-secondary">O valor deste pedido ainda será confirmado pela loja. Quando ele for definido, aparece aqui e você poderá pagar <?= $pixPronto && $cfgCart['pronto'] ? 'por Pix ou cartão' : ($pixPronto ? 'por Pix' : ($cfgCart['pronto'] ? 'com cartão' : 'combinando com a loja')) ?>. Esta página se atualiza sozinha.</p>
     <?php elseif ($saldo <= 0.009): ?>
       <p class="mb-0"><i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i> <b>Pagamento confirmado!</b> Recebemos <?= brl($o['pago']) ?> deste pedido. Obrigada!<?= $saldo < -0.009 ? ' O valor do pedido ficou menor que o que você pagou (diferença de ' . brl(-$saldo) . '): a loja vai acertar com você.' : '' ?></p>
     <?php elseif ($pixAtual): ?>
@@ -215,14 +217,27 @@ loja_cabecalho('acompanhar');
       <?php elseif ($stPix === 'Erro'): ?><p class="small text-secondary mb-2">Não foi possível gerar o Pix quando você fez o pedido. Toque abaixo para tentar de novo.</p>
       <?php elseif ($stPix === 'Recusado' || $stPix === 'Cancelado'): ?><p class="small text-secondary mb-2">O Pix anterior não está mais valendo. Gere um novo para pagar.</p>
       <?php elseif ($o['pago'] > 0): ?><p class="small text-secondary mb-2">O valor do pedido foi atualizado pela loja. Você pode pagar a diferença agora com Pix.</p>
-      <?php else: ?><p class="small text-secondary mb-2">A loja confirmou o valor do seu pedido. Você pode pagar agora com Pix ou combinar o pagamento com a loja.</p><?php endif; ?>
+      <?php else: ?><p class="small text-secondary mb-2">A loja confirmou o valor do seu pedido. Você pode pagar agora<?= $podePix && $podeCartao ? ' com Pix ou cartão' : ($podePix ? ' com Pix' : ($podeCartao ? ' com cartão' : '')) ?> ou combinar o pagamento com a loja.</p><?php endif; ?>
       <?php if ($podePix): ?>
       <form method="post" class="row g-2 align-items-end"><?= csrf_field() ?><input type="hidden" name="acao" value="novo_pix"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
         <?php if (!filter_var((string)$o['email_contato'], FILTER_VALIDATE_EMAIL)): ?><div class="col-12"><label class="form-label small mb-1" for="pixEmail">Seu e-mail <span class="text-secondary">(o Mercado Pago exige para gerar o Pix)</span></label><input class="form-control" id="pixEmail" name="email" type="email" inputmode="email" autocomplete="email" maxlength="120" value="<?= e($conta['email'] ?? '') ?>" placeholder="voce@exemplo.com" required></div><?php endif; ?>
         <div class="col-12"><button class="btn btn-primary"><i class="bi bi-qr-code" aria-hidden="true"></i> Pagar <?= brl($saldo) ?> com Pix</button></div>
       </form>
       <div class="lj-selos mt-3"><span><img src="assets/pix.svg" alt="" width="16" height="16"> Pix</span><span><img src="assets/mercadopago.svg" alt="" width="20" height="20"> Pagamento processado pelo Mercado Pago</span></div>
-      <?php else: ?><p class="small mb-0">Combine o pagamento com a loja<?= $zapLoja !== '' ? ' pelo botão do WhatsApp acima' : '' ?>.</p><?php endif; ?>
+      <?php elseif (!$podeCartao): ?><p class="small mb-0">Combine o pagamento com a loja<?= $zapLoja !== '' ? ' pelo botão do WhatsApp acima' : '' ?>.</p><?php endif; ?>
+    <?php endif; ?>
+    <?php if ($o['valor'] > 0 && $saldo > 0.009 && $podeCartao): $cobCart = cartao_cobranca($cfgCart, $saldo); ?>
+      <div class="lj-cartao-op<?= $podePix ? ' com-pix' : '' ?>" id="opCartao">
+        <?php if ($podePix): ?><div class="lj-ou"><span>ou</span></div><?php endif; ?>
+        <h3 class="fs-6 fw-bold mb-1"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i> Pagar com cartão</h3>
+        <?php if ($cartAnalise): ?>
+          <p class="small mb-0" role="status"><span class="spinner-border spinner-border-sm" style="color:var(--magenta)" aria-hidden="true"></span> Há um pagamento <b>em análise</b> no Mercado Pago. Assim que ele for aprovado, aparece aqui. Não é preciso pagar de novo.</p>
+        <?php else: ?>
+          <p class="small text-secondary mb-2">Na página segura do Mercado Pago<?= $cfgCart['parcelas'] > 1 ? ', em até <b>' . (int)$cfgCart['parcelas'] . 'x</b> no crédito' : '' ?>.<?= $cobCart['acrescimo'] > 0 ? ' No cartão o valor é <b>' . brl($cobCart['total']) . '</b> (inclui acréscimo de ' . brl($cobCart['acrescimo']) . ').' : '' ?></p>
+          <form method="post" action="<?= e('pagar.php?p=' . (int)$o['id'] . '&k=' . pagar_token($pdo, (int)$o['id'])) ?>" class="d-grid"><?= csrf_field() ?><input type="hidden" name="acao" value="cartao">
+            <button class="btn <?= $podePix ? 'btn-outline-primary' : 'btn-primary' ?>"><i class="bi bi-credit-card" aria-hidden="true"></i> Pagar <?= brl($cobCart['total']) ?> com cartão</button></form>
+        <?php endif; ?>
+      </div>
     <?php endif; ?>
     <?php if ($pagtos): ?>
       <h3 class="lj-itens-titulo">Comprovantes de pagamento</h3>
@@ -259,7 +274,7 @@ loja_cabecalho('acompanhar');
   <?php endif; ?>
   <?php endif; ?>
   </div>
-  <?php $acompanhando = $o && $o['status'] !== 'Cancelado' && ($o['status'] !== 'Entregue' || round((float)$o['valor'] - (float)$o['pago'], 2) > 0.009 || (isset($stPix) && $stPix === 'Aguardando')); ?>
+  <?php $acompanhando = $o && $o['status'] !== 'Cancelado' && ($o['status'] !== 'Entregue' || round((float)$o['valor'] - (float)$o['pago'], 2) > 0.009 || (isset($stPix) && $stPix === 'Aguardando') || !empty($cartAnalise)); ?>
   <?php if ($acompanhando): ?>
   <div class="lj-cartao" id="avisosBox">
     <div class="alert alert-success py-2 mb-2" id="mudou" role="status" hidden></div>
