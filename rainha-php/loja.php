@@ -168,11 +168,14 @@ try { $cfgCartP = $ativa ? cartao_cfg($pdo) : ['pronto' => false]; } catch (Thro
 $online = $cfgPixP['pronto'] || $cfgCartP['pronto'];
 $formasTxt = $cfgPixP['pronto'] && $cfgCartP['pronto'] ? 'com Pix ou cartão' : ($cfgPixP['pronto'] ? 'com Pix' : 'com cartão');
 try { $contasOn = $ativa && contas_ligadas($pdo); $contaAtual = $contasOn ? conta_atual($pdo) : null; } catch (Throwable) { $contasOn = false; $contaAtual = null; }
+require_once __DIR__ . '/includes/provas.php';
+$fotosExtra = $ativa ? produto_fotos_todas($pdo) : [];
 $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'contas' => $contasOn, 'conta' => $contaAtual ? conta_publica($contaAtual) : null,
   'pix' => ['ativo' => (bool)$cfgPixP['pronto'], 'obrigatorio' => (bool)$cfgPixP['obrigatorio'], 'minimo' => PIX_MINIMO],
   'cartao' => ['ativo' => (bool)$cfgCartP['pronto'], 'minimo' => CARTAO_MINIMO, 'parcelas' => (int)($cfgCartP['parcelas'] ?? 1), 'acrescimo' => (float)($cfgCartP['acrescimo'] ?? 0), 'debito' => (bool)($cfgCartP['debito'] ?? false)],
   'entrega' => ['retirada' => $cfgE['retirada'], 'delivery' => $cfgE['delivery'], 'frete' => $cfgE['frete'], 'gratis' => $cfgE['gratis'], 'infoRetirada' => $cfgE['info_retirada'], 'infoDelivery' => $cfgE['info_delivery']],
   'produtos' => array_map(fn($p) => [
+    'fotos' => array_map(fn($x) => ['g' => 'loja_foto.php?p=' . (int)$p['id'] . '&f=' . $x['id'] . '&g=2&v=' . substr($x['arquivo'], 0, 8), 'm' => 'loja_foto.php?p=' . (int)$p['id'] . '&f=' . $x['id'] . '&v=' . substr($x['arquivo'], 0, 8)], $fotosExtra[(int)$p['id']] ?? []),   // fotos extras (detalhe)
     'id' => (int)$p['id'], 'nome' => $p['nome'], 'desc' => (string)$p['descricao'], 'detalhes' => (string)($p['detalhes'] ?? ''), 'preco' => preco_loja($p)['preco'], 'de' => preco_loja($p)['de'], 'ate' => preco_loja($p)['ate'],
     'foto' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=1&v=' . substr($p['foto'], 0, 8) : null,        // 640 px (vitrine, carrinho)
     'fotoG' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=2&v=' . substr($p['foto'], 0, 8) : null,      // 1200 px (detalhe)

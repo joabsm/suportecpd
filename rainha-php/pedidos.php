@@ -8,6 +8,7 @@ require_once __DIR__ . '/includes/loja.php';
 require_once __DIR__ . '/includes/webpush.php';
 require_once __DIR__ . '/includes/cartao.php';
 require_once __DIR__ . '/includes/cancelamento.php';
+require_once __DIR__ . '/includes/provas.php';
 
 const STATUS = ['Novo', 'Em produção', 'Pronto', 'Aguardando retirada', 'Saiu para entrega', 'Entregue'];
 
@@ -139,29 +140,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$id && round($sinal * 100) > round($valor * 100)) { flash('O sinal não pode ser maior que o valor do pedido.', 'danger'); go('pedidos.php'); }
         $c = $pdo->prepare('SELECT id FROM clientes WHERE nome=? LIMIT 1');
         $c->execute([$nome]);
-        // Arte (imagem) opcional
-        $antigo = null;
-        $antesSt = 'Sem arte';
-        if ($id) { $q = $pdo->prepare('SELECT arte_arquivo, arte_status FROM pedidos WHERE id=?'); $q->execute([$id]); $ra = $q->fetch(); $antigo = ($ra['arte_arquivo'] ?? null) ?: null; $antesSt = $ra['arte_status'] ?? 'Sem arte'; }
-        $atual = $antigo; $novaArte = null;
-        $arteStatus = in_array(post('arte_status'), ARTE_STATUS, true) ? post('arte_status') : 'Sem arte';
-        try {
-            if (!empty($_FILES['arte']['name'])) { $novaArte = arte_salvar($_FILES['arte']); $atual = $novaArte; }
-            elseif ($antigo && post('arte_remover') === '1') $atual = null;
-        } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('pedidos.php'); }
-        if (!$atual) $arteStatus = 'Sem arte';
-        elseif ($novaArte && $arteStatus === 'Sem arte') $arteStatus = 'Enviada';
-        $visao = isset(LOJA_VISOES[post('arte_visao')]) ? post('arte_visao') : 'foto';
+        // Artes para aprovação: as novas enviadas agora (as que já existem são atualizadas depois de salvar o pedido)
+        $novas = [];
+        try { foreach (arquivos_enviados('artes') as $fa) $novas[] = arte_salvar($fa); }
+        catch (RuntimeException $x) { foreach ($novas as $n0) arte_apagar($n0); flash($x->getMessage(), 'danger'); go('pedidos.php'); }
+        $visNova = isset(LOJA_VISOES[post('artes_visao')]) ? post('artes_visao') : 'foto';
+        $stNova = post('artes_status') === 'Rascunho' ? 'Rascunho' : 'Enviada';
         $emailC = mb_substr(trim((string)post('email_contato')), 0, 120);
-        if ($emailC !== '' && !filter_var($emailC, FILTER_VALIDATE_EMAIL)) { if ($novaArte) arte_apagar($novaArte); flash('O e-mail da cliente parece incompleto. Confira e salve de novo.', 'danger'); go('pedidos.php'); }
+        if ($emailC !== '' && !filter_var($emailC, FILTER_VALIDATE_EMAIL)) { foreach ($novas as $n0) arte_apagar($n0); flash('O e-mail da cliente parece incompleto. Confira e salve de novo.', 'danger'); go('pedidos.php'); }
         $telC = mb_substr(trim((string)post('telefone_contato')), 0, 30);
         $entT = in_array(post('entrega_tipo'), ['Retirada', 'Delivery'], true) ? post('entrega_tipo') : null;
         $endC = $entT === 'Delivery' ? (mb_substr(trim((string)post('endereco_entrega')), 0, 400) ?: null) : null;
-        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra')), $atual, $arteStatus, $visao];
+        $v = [$c->fetchColumn() ?: null, $nome, post('descricao'), null, 1, post('data_entrega') ?: null, $valor, $desconto, max(0, (float)post('custo_extra'))];
         $pdo->beginTransaction();
         try {
             if ($id) {
-                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=?, arte_arquivo=?, arte_status=?, arte_visao=? WHERE id=?')->execute([...$v, $id]);
+                $pdo->prepare('UPDATE pedidos SET cliente_id=?, cliente_nome=?, descricao=?, produto_id=?, quantidade=?, data_entrega=?, valor=?, desconto=?, custo_extra=? WHERE id=?')->execute([...$v, $id]);
                 // contato e entrega só mudam quando vêm no formulário (outros jeitos de salvar não apagam o e-mail do Pix nem o telefone do site)
                 if (isset($_POST['telefone_contato'])) $pdo->prepare('UPDATE pedidos SET telefone_contato=? WHERE id=?')->execute([$telC ?: null, $id]);
                 if (isset($_POST['email_contato'])) $pdo->prepare('UPDATE pedidos SET email_contato=? WHERE id=?')->execute([$emailC ?: null, $id]);
@@ -169,7 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->prepare('DELETE FROM pedido_itens WHERE pedido_id=?')->execute([$id]);
                 $pedidoId = $id;
             } else {
-                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, arte_arquivo, arte_status, arte_visao, telefone_contato, email_contato, entrega_tipo, endereco_entrega) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([...$v, $telC ?: null, $emailC ?: null, $entT, $endC]);
+                $pdo->prepare('INSERT INTO pedidos (cliente_id, cliente_nome, descricao, produto_id, quantidade, data_entrega, valor, desconto, custo_extra, telefone_contato, email_contato, entrega_tipo, endereco_entrega) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([...$v, $telC ?: null, $emailC ?: null, $entT, $endC]);
                 $pedidoId = (int)$pdo->lastInsertId();
                 if ($sinal > 0) {
                     $forma = in_array(post('forma_sinal'), FORMAS, true) ? post('forma_sinal') : 'Pix';
@@ -181,17 +175,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
         } catch (Throwable $x) {
             $pdo->rollBack();
-            if ($novaArte) arte_apagar($novaArte);
+            foreach ($novas as $n0) arte_apagar($n0);
             flash('Não foi possível salvar o pedido.', 'danger'); go('pedidos.php');
         }
-        if ($antigo && $antigo !== $atual) arte_apagar($antigo);
+        // artes: atualiza as que já existem (nome, como a cliente vê, situação, remover) e acrescenta as novas
+        $avisarArte = false; $apagar = []; $sobraram = 0;
+        try {
+            $existentes = $id ? provas_do_pedido($pdo, (int)$pedidoId) : [];
+            $rem = (array)($_POST['prova_remover'] ?? []); $stP = (array)($_POST['prova_status'] ?? []); $viP = (array)($_POST['prova_visao'] ?? []); $roP = (array)($_POST['prova_rotulo'] ?? []);
+            foreach ($existentes as $x) {
+                $pid = (int)$x['id'];
+                if (!empty($rem[$pid])) { $pdo->prepare('DELETE FROM pedido_provas WHERE id = ? AND pedido_id = ?')->execute([$pid, $pedidoId]); $apagar[] = $x['arquivo']; continue; }
+                if (!isset($stP[$pid])) continue;   // salvo por outro caminho: a arte fica como está
+                $st = isset(PROVA_STATUS[$stP[$pid]]) ? (string)$stP[$pid] : $x['status'];
+                $vi = isset(LOJA_VISOES[$viP[$pid] ?? '']) ? (string)$viP[$pid] : $x['visao'];
+                $ro = mb_substr(trim((string)($roP[$pid] ?? '')), 0, 120);
+                if ($st === 'Enviada' && $x['status'] !== 'Enviada') $avisarArte = true;
+                $pdo->prepare('UPDATE pedido_provas SET rotulo = ?, visao = ?, status = ?, aprovado_em = ? WHERE id = ?')
+                    ->execute([$ro !== '' ? $ro : null, $vi, $st, $st === 'Aprovada' ? ($x['aprovado_em'] ?: date('Y-m-d H:i:s')) : null, $pid]);
+            }
+            $total = count($existentes) - count($apagar);
+            $roN = array_values((array)($_POST['artes_rotulo'] ?? []));
+            foreach ($novas as $k => $n0) {
+                if ($total >= PROVAS_MAX) { arte_apagar($n0); $sobraram++; continue; }
+                prova_adicionar($pdo, (int)$pedidoId, $n0, isset($roN[$k]) ? (string)$roN[$k] : null, $visNova, $stNova); $total++;
+                if ($stNova === 'Enviada') $avisarArte = true;
+            }
+            provas_sync($pdo, (int)$pedidoId);
+        } catch (Throwable) { flash('O pedido foi salvo, mas houve um problema com as artes. Confira e salve de novo.', 'danger'); }
+        foreach ($apagar as $f0) arte_apagar($f0);
         flash($id ? 'Pedido nº ' . $pedidoId . ' salvo.' : 'Pedido nº ' . $pedidoId . ' criado na coluna Novo.' . ($valor - $sinal > 0.009 ? ' Para cobrar pelo Pix, toque em “Ver/editar” → “Link de pagamento” e envie para a cliente.' : ''));
         if ($valorAntes !== null && abs($valorAntes - $valor) > 0.009 && $pedidoId) {   // o valor mudou: a cliente vê o novo valor em "Acompanhar pedido" e, se ativou avisos, recebe notificação
             $faltaAgora = round($valor - pago_do_pedido($pdo, (int)$pedidoId), 2);
             push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': valor atualizado', 'Novo valor: ' . brl($valor) . ($faltaAgora > 0.009 ? '. Falta pagar ' . brl($faltaAgora) . '. Toque para ver e pagar.' : '. Toque para ver.'));
             flash('Pedido salvo. A cliente já vê o novo valor (' . brl($valor) . ') em “Acompanhar pedido”' . ($faltaAgora > 0.009 ? ' e pode pagar o que falta (' . brl($faltaAgora) . ') pelo Pix, se o Pix estiver ligado.' : '.'));
         }
-        if ($atual && $arteStatus === 'Enviada' && ($novaArte || $antesSt !== 'Enviada') && $pedidoId)
+        if ($sobraram) flash('Pedido salvo. ' . $sobraram . ' arte(s) não entraram: o limite é ' . PROVAS_MAX . ' artes por pedido.', 'danger');
+        if ($avisarArte && $pedidoId)
             push_avisar($pdo, (int)$pedidoId, 'Pedido nº ' . $pedidoId . ': sua arte está pronta!', 'Toque para ver e aprovar a arte do seu pedido.');
     } elseif ($a === 'pagar') {
         $o = $pdo->prepare('SELECT valor, status FROM pedidos WHERE id=?'); $o->execute([$id]);
@@ -238,9 +258,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $x) {
             $pdo->rollBack(); flash('Não foi possível atualizar o status.', 'danger');
         }
-    } elseif ($a === 'arte_status' && in_array(post('arte_status'), ['Enviada', 'Aprovada'], true)) {
-        $pdo->prepare('UPDATE pedidos SET arte_status=? WHERE id=? AND arte_arquivo IS NOT NULL')->execute([post('arte_status'), $id]);
-        flash('Status da arte atualizado.');
+    } elseif ($a === 'arte_status' && post('arte_status') === 'Aprovada') {   // a Rainha marca como aprovada (uma arte ou todas as que aguardam)
+        $n = provas_aprovar($pdo, $id, (int)post('prova') ?: null);
+        flash($n ? ($n === 1 ? 'Arte marcada como aprovada.' : $n . ' artes marcadas como aprovadas.') : 'Não havia arte aguardando aprovação.');
     } elseif ($a === 'excluir_pagamento') {
         $pdo->prepare('DELETE FROM pedido_pagamentos WHERE id=?')->execute([$id]);
         flash('Pagamento excluído.');
@@ -264,6 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $q = $pdo->prepare('SELECT arte_arquivo, status FROM pedidos WHERE id=?'); $q->execute([$id]);
         $rowEx = $q->fetch() ?: ['arte_arquivo' => null, 'status' => ''];
         baixa_registrar_exclusao($pdo, $id);   // pedido que não foi entregue fica no Fluxo de caixa só como controle
+        provas_apagar_arquivos($pdo, $id);
         arte_apagar($rowEx['arte_arquivo'] ?: null);
         try { $qa = $pdo->prepare('SELECT arquivo FROM pedido_artes WHERE pedido_id=?'); $qa->execute([$id]); foreach ($qa->fetchAll(PDO::FETCH_COLUMN) as $fa) arte_apagar($fa); } catch (Throwable) {}
         $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
@@ -280,7 +301,13 @@ try { foreach ($pdo->query('SELECT pedido_id, SUM(valor) t FROM pedido_pagamento
 $cancelPend = array_values(array_filter($pedidos, 'pedido_cancel_pendente'));
 $cancelados = array_values(array_filter($pedidos, fn($o) => $o['status'] === 'Cancelado'));
 usort($cancelados, fn($a, $b) => strcmp((string)$b['cancelado_em'], (string)$a['cancelado_em']));
-$produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
+try { $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto, preco_promo, promo_ate FROM produtos ORDER BY nome')->fetchAll(); }
+catch (Throwable) { $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll(); }
+foreach ($produtos as &$pp0) {   // promoção de Minha loja: vale também no pedido/orçamento feito aqui (enquanto estiver no prazo)
+    $pl = preco_loja($pp0);
+    $pp0['valor_venda'] = $pl['preco']; $pp0['de'] = $pl['de']; $pp0['ate'] = $pl['ate'];
+    unset($pp0['preco_promo'], $pp0['promo_ate']);
+} unset($pp0);
 $fotoProd = [];
 foreach ($produtos as $pr0) if ($pr0['foto']) $fotoProd[(int)$pr0['id']] = substr($pr0['foto'], 0, 8);
 foreach ($produtos as &$pr) { $pr['foto'] = $pr['foto'] ? substr($pr['foto'], 0, 8) : null; $pr['id'] = (int)$pr['id']; } unset($pr);
@@ -293,6 +320,7 @@ foreach ($pdo->query('SELECT pedido_id, produto_id, descricao, quantidade, valor
 foreach ($pedidos as $o)   // pedidos antigos: um único produto guardado direto no pedido
     if (empty($itensPorPedido[$o['id']]) && $o['produto_id'] && $o['produto'])
         $itensPorPedido[$o['id']] = [['produto_id' => (int)$o['produto_id'], 'descricao' => $o['produto'], 'quantidade' => (int)$o['quantidade'], 'valor_unit' => $o['quantidade'] > 0 ? round($o['valor'] / $o['quantidade'], 2) : 0]];
+$provas = provas_por_pedido($pdo);   // artes da Rainha para a cliente aprovar
 $artesCli = [];   // artes enviadas pelo cliente na loja online
 try { foreach ($pdo->query('SELECT id, pedido_id, rotulo, arquivo FROM pedido_artes ORDER BY id') as $a) $artesCli[$a['pedido_id']][] = $a; } catch (Throwable) {}
 $modelos = msg_modelos($pdo);
@@ -403,12 +431,17 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
       </div>
       <?php if (trim((string)$o['descricao']) !== '' && trim((string)$o['descricao']) !== $resumo): ?><p class="pedido-desc"><?= e($o['descricao']) ?></p><?php endif; ?>
       <p class="pedido-prazo"><i class="bi bi-calendar-event" aria-hidden="true"></i> Prazo: <b><?= $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar' ?></b><?php if (($o['entrega_tipo'] ?? '') === 'Delivery'): ?> <span class="selo selo-entrega"><i class="bi bi-truck" aria-hidden="true"></i> Entrega</span><?php elseif (($o['entrega_tipo'] ?? '') === 'Retirada'): ?> <span class="selo selo-retirada"><i class="bi bi-shop" aria-hidden="true"></i> Retirada na loja</span><?php endif; ?></p>
-      <?php if (!empty($artesCli[$o['id']]) || $o['arte_arquivo']): ?>
+      <?php $pv = $provas[$o['id']] ?? []; if (!empty($artesCli[$o['id']]) || $pv): ?>
         <div class="d-flex align-items-center flex-wrap gap-2 mt-2">
-          <?php if ($o['arte_arquivo']): $src = 'arte.php?id=' . (int)$o['id'] . '&v=' . substr($o['arte_arquivo'], 0, 8); ?>
-            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="Arte de <?= e($o['cliente_nome']) ?>" aria-label="Ver arte de <?= e($o['cliente_nome']) ?>"><img class="arte-thumb" style="width:52px;height:52px" src="<?= e($src) ?>&amp;mini=1" alt="Miniatura da arte" loading="lazy"></button>
-            <span class="selo <?= $o['arte_status'] === 'Aprovada' ? 'selo-ok' : 'selo-pend' ?>"><?= $o['arte_status'] === 'Aprovada' ? '✓ Arte aprovada' : 'Arte em conferência' ?></span>
-            <?php if ($o['arte_status'] === 'Enviada'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn-mini">Aprovar arte</button></form><?php endif; ?>
+          <?php if ($pv):
+              $nEnv = count(array_filter($pv, fn($x) => $x['status'] === 'Enviada')); $nAp = count(array_filter($pv, fn($x) => $x['status'] === 'Aprovada')); $nVis = $nEnv + $nAp;
+              foreach (array_slice($pv, 0, 4) as $i => $x): $src = 'arte.php?prova=' . (int)$x['id'] . '&v=' . substr($x['arquivo'], 0, 8); $nm = prova_nome($x, $i); ?>
+            <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($src) ?>" data-titulo="<?= e($nm . ' · ' . $o['cliente_nome']) ?>" aria-label="Ver <?= e($nm) ?> (<?= e(mb_strtolower($x['status'])) ?>)"><img class="arte-thumb prova-<?= e(mb_strtolower($x['status'])) ?>" style="width:52px;height:52px" src="<?= e($src) ?>&amp;mini=1" alt="" loading="lazy" title="<?= e($nm . ': ' . $x['status']) ?>"></button>
+          <?php endforeach; if (count($pv) > 4): ?><span class="small text-secondary">+<?= count($pv) - 4 ?></span><?php endif; ?>
+            <?php if ($nEnv): ?><span class="selo selo-pend"><?= $nVis > 1 ? 'Artes: ' . $nAp . ' de ' . $nVis . ' aprovadas' : 'Arte em conferência' ?></span>
+              <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="arte_status"><input type="hidden" name="arte_status" value="Aprovada"><input type="hidden" name="id" value="<?= (int)$o['id'] ?>"><button class="btn-mini"><?= $nEnv > 1 ? 'Aprovar todas' : 'Aprovar arte' ?></button></form>
+            <?php elseif ($nAp): ?><span class="selo selo-ok"><?= $nAp > 1 ? '✓ ' . $nAp . ' artes aprovadas' : '✓ Arte aprovada' ?></span>
+            <?php else: ?><span class="selo selo-neutro" title="Ainda não enviada para a cliente">Arte em rascunho</span><?php endif; ?>
           <?php endif; ?>
           <?php foreach ($artesCli[$o['id']] ?? [] as $a): $srcA = 'arte.php?pa=' . (int)$a['id']; ?>
             <button type="button" class="p-0 border-0 bg-transparent" data-bs-toggle="modal" data-bs-target="#mArte" data-src="<?= e($srcA) ?>" data-titulo="<?= e($a['rotulo'] ?: 'Arte da cliente') ?>" aria-label="Ver arte enviada pela cliente: <?= e($a['rotulo'] ?: 'Arte da cliente') ?>"><img class="arte-thumb" style="width:52px;height:52px" src="<?= e($srcA) ?>&amp;mini=1" alt="" loading="lazy"></button>
@@ -461,7 +494,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
             <?php endforeach; ?>
           </ul>
         </div>
-        <button class="btn-mini btn-ver" aria-label="Ver ou editar o pedido nº <?= (int)$o['id'] ?> de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$', 'pago' => round((float)$o['pago'], 2), 'cancelavel' => pedido_cancelavel($o) && !$pend, 'link_pagar' => $o['valor'] - $o['pago'] > 0.009 ? pagar_url($pdo, (int)$o['id']) : '']) ?>"><i class="bi bi-eye" aria-hidden="true"></i> Ver/editar</button>
+        <button class="btn-mini btn-ver" aria-label="Ver ou editar o pedido nº <?= (int)$o['id'] ?> de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$', 'pago' => round((float)$o['pago'], 2), 'cancelavel' => pedido_cancelavel($o) && !$pend, 'link_pagar' => $o['valor'] - $o['pago'] > 0.009 ? pagar_url($pdo, (int)$o['id']) : '', 'provas' => array_map(fn($x) => ['id' => (int)$x['id'], 'rotulo' => (string)$x['rotulo'], 'visao' => $x['visao'], 'status' => $x['status'], 'v' => substr($x['arquivo'], 0, 8), 'mockup' => (int)$x['mockup_id']], $provas[$o['id']] ?? [])]) ?>"><i class="bi bi-eye" aria-hidden="true"></i> Ver/editar</button>
         <span class="icones">
           <div class="dropdown">
             <button class="btn btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mudar o status do pedido de <?= e($o['cliente_nome']) ?> (agora: <?= e($o['status']) ?>)" title="Mudar status"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>
@@ -531,19 +564,19 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
         <p class="form-text mt-0">Os produtos do estoque saem do estoque quando o pedido for entregue.</p>
       </section>
       <section class="ped-secao"><h3><span class="num">3</span> Personalização e arte <span class="acoes-secao" id="pSeloArte"></span></h3>
-        <div class="arte-atual-box" id="arteAtualBox" hidden><img id="arteAtualImg" class="arte-thumb" alt="Arte atual do pedido"><div class="small text-secondary">Arte atual do pedido.</div></div>
         <div class="mb-3"><label class="form-label" for="oDesc">Como a cliente quer a personalização</label><textarea class="form-control" id="oDesc" name="descricao" rows="3" placeholder="Ex.: foto do casal na frente, frase atrás, nome em dourado…"></textarea></div>
+        <div class="form-label mb-1" id="provasT">Artes para a cliente aprovar</div>
+        <div class="provas-lista" id="provasLista" role="list" aria-labelledby="provasT"></div>
+        <p class="form-text mt-0 mb-2" id="provasVazio">Nenhuma arte ainda. Um pedido pode ter várias (uma por produto, por exemplo): a cliente aprova cada uma no “Acompanhar pedido”.</p>
         <div class="row g-3">
-          <div class="col-12 col-md-6"><label class="form-label" for="oArte">Arte / foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
-            <input class="form-control" id="oArte" name="arte" type="file" accept="image/jpeg,image/png,image/webp">
-            <div class="form-text" id="arteAtual" hidden>Enviar outra substitui a atual.
-              <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="arte_remover" value="1"> Remover a arte atual</label></div></div>
-          <div class="col-12 col-md-6"><label class="form-label" for="oArteSt">Status da arte</label>
-            <select class="form-select" id="oArteSt" name="arte_status" aria-describedby="oArteStAj"><?php foreach (ARTE_STATUS as $x): ?><option><?= $x ?></option><?php endforeach; ?></select>
-            <div class="form-text" id="oArteStAj">Com <b>Enviada</b> a cliente vê a arte no acompanhamento e pode aprovar.</div></div>
-          <div class="col-12"><label class="form-label" for="oArteVis">Como a cliente vê a arte no “Acompanhar pedido”</label>
-            <select class="form-select" id="oArteVis" name="arte_visao" aria-describedby="oArteVisAj"><?php foreach (LOJA_VISOES as $k => $x): ?><option value="<?= e($k) ?>"><?= e($x) ?></option><?php endforeach; ?></select>
-            <div class="form-text" id="oArteVisAj">Se o arquivo for <b>só a arte</b>, escolha o produto e ela vê em 3D. Se for a <b>foto do produto já com a arte</b>, escolha “Só a imagem”.</div></div>
+          <div class="col-12"><label class="form-label" for="oArtes">Adicionar artes <span class="text-secondary fw-normal">(uma ou várias · JPG, PNG ou WEBP até 5 MB cada · até <?= PROVAS_MAX ?> por pedido)</span></label>
+            <input class="form-control" id="oArtes" name="artes[]" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+            <div class="provas-novas" id="oArtesNomes"></div></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="oArtesSt">As artes novas</label>
+            <select class="form-select" id="oArtesSt" name="artes_status"><option value="Enviada">Enviar para a cliente aprovar</option><option value="Rascunho">Guardar como rascunho (só você vê)</option></select></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="oArtesVis">Como a cliente vê as artes novas</label>
+            <select class="form-select" id="oArtesVis" name="artes_visao" aria-describedby="oArteVisAj"><?php foreach (LOJA_VISOES as $k => $x): ?><option value="<?= e($k) ?>"><?= e($x) ?></option><?php endforeach; ?></select></div>
+          <div class="col-12 mt-1"><div class="form-text mt-0" id="oArteVisAj">Se o arquivo for <b>só a arte</b>, escolha o produto e ela vê em 3D. Se for a <b>foto do produto já com a arte</b> (como o Mockup 3D), escolha “Só a imagem”.</div></div>
         </div>
       </section>
       <section class="ped-secao"><h3><span class="num">4</span> Entrega e prazo</h3>
@@ -707,7 +740,7 @@ function addItem(d = {}) {
   const prod = PROD.find(x => x.id == d.produto_id) || null;
   el.querySelector('[name="p[]"]').value = prod ? prod.id : '';
   el.querySelector('.thumb').innerHTML = prod ? RainhaSel.miniProduto(prod, 52) : '<span class="pt pt-vazio" style="width:52px;height:52px" title="Item avulso"><i class="bi bi-gift"></i></span>';
-  el.querySelector('.est').textContent = prod ? 'Estoque: ' + prod.estoque + ' · preço da loja ' + fmt(prod.valor_venda) : 'Item avulso (não sai do estoque)';
+  el.querySelector('.est').textContent = prod ? 'Estoque: ' + prod.estoque + ' · preço da loja ' + fmt(prod.valor_venda) + (prod.de ? ' (promoção; antes ' + fmt(prod.de) + (prod.ate ? ', até ' + prod.ate.split('-').reverse().join('/') : '') + ')' : '') : 'Item avulso (não sai do estoque)';
   el.querySelector('[name="d[]"]').value = d.descricao ?? '';
   el.querySelector('[name="q[]"]').value = d.quantidade ?? 1;
   el.querySelector('[name="v[]"]').value = d.valor_unit ?? '';
@@ -811,6 +844,34 @@ document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
     ac.append(f); row.append(info, ac); box.append(row);
   });
 });
+// Artes do pedido (várias): nome, situação, como a cliente vê e remover
+const PROVA_ST = <?= json_encode(PROVA_STATUS, JSON_UNESCAPED_UNICODE) ?>, VISOES = <?= json_encode(LOJA_VISOES, JSON_UNESCAPED_UNICODE) ?>;
+function montarProvas(lista) {
+  const box = document.getElementById('provasLista'); box.innerHTML = '';
+  document.getElementById('provasVazio').hidden = lista.length > 0;
+  document.getElementById('oArtesNomes').innerHTML = '';
+  const opc = (obj, sel) => Object.entries(obj).map(([k, v]) => '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + v + '</option>').join('');
+  lista.forEach((x, i) => {
+    const src = 'arte.php?prova=' + x.id + '&v=' + x.v;
+    const row = document.createElement('div'); row.className = 'prova-linha'; row.setAttribute('role', 'listitem');
+    row.innerHTML = '<a href="' + src + '" target="_blank" rel="noopener" class="prova-img" aria-label="Abrir a arte ' + (i + 1) + ' em tamanho grande"><img class="arte-thumb prova-' + x.status.toLowerCase() + '" src="' + src + '&mini=1" alt=""></a>'
+      + '<div class="prova-campos"><label class="visually-hidden" for="prR' + x.id + '">Nome da arte ' + (i + 1) + '</label><input class="form-control form-control-sm" id="prR' + x.id + '" name="prova_rotulo[' + x.id + ']" maxlength="120" placeholder="Arte ' + (i + 1) + ' (ex.: Caneca da Ana)">'
+      + '<div class="d-flex flex-wrap gap-2 mt-1"><label class="visually-hidden" for="prS' + x.id + '">Situação da arte ' + (i + 1) + '</label><select class="form-select form-select-sm" id="prS' + x.id + '" name="prova_status[' + x.id + ']">' + opc(PROVA_ST, x.status) + '</select>'
+      + '<label class="visually-hidden" for="prV' + x.id + '">Como a cliente vê a arte ' + (i + 1) + '</label><select class="form-select form-select-sm" id="prV' + x.id + '" name="prova_visao[' + x.id + ']">' + opc(VISOES, x.visao) + '</select></div>'
+      + (x.mockup ? '<small class="text-secondary"><i class="bi bi-badge-3d" aria-hidden="true"></i> Do Mockup 3D</small>' : '') + '</div>'
+      + '<label class="prova-rem"><input class="form-check-input" type="checkbox" name="prova_remover[' + x.id + ']" value="1"> Remover</label>';
+    row.querySelector('input[name^="prova_rotulo"]').setAttribute('value', x.rotulo || '');   // valor padrão: o reset() do formulário não apaga
+    box.append(row);
+  });
+}
+document.getElementById('oArtes').addEventListener('change', e => {   // um campo de nome para cada arte nova
+  const box = document.getElementById('oArtesNomes'); box.innerHTML = '';
+  [...e.target.files].forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'prova-nova';
+    d.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i><span class="small text-truncate"></span><label class="visually-hidden" for="anR' + i + '">Nome da arte nova ' + (i + 1) + '</label><input class="form-control form-control-sm" id="anR' + i + '" name="artes_rotulo[]" maxlength="120" placeholder="Nome (opcional, ex.: Copo do João)">';
+    d.querySelector('span').textContent = f.name; box.append(d);
+  });
+});
 document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
   const rt = ev.relatedTarget, editando = !!(rt && rt.dataset.json);
   const dj = editando ? JSON.parse(rt.dataset.json) : {};
@@ -819,9 +880,7 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
   pagoAtual = +dj.pago || 0;
   const entregue = dj.status === 'Entregue';
   document.getElementById('grpSinal').hidden = editando;   // entrada só na criação; depois use "Receber pagamento"
-  document.getElementById('arteAtual').hidden = !dj.arte_arquivo;
-  const ab = document.getElementById('arteAtualBox'); ab.hidden = !dj.arte_arquivo;
-  if (dj.arte_arquivo) document.getElementById('arteAtualImg').src = 'arte.php?id=' + dj.id + '&mini=1&v=' + String(dj.arte_arquivo).slice(0, 8);
+  montarProvas(dj.provas || []);
   document.getElementById('pCampos').disabled = entregue;
   document.getElementById('pAvisoEntregue').hidden = !entregue;
   document.getElementById('pSalvar').hidden = entregue;
@@ -848,8 +907,8 @@ document.getElementById('mPed').addEventListener('show.bs.modal', ev => {
     document.getElementById('mPedT').textContent = editando ? 'Pedido nº ' + dj.id + ' · ' + (entregue ? 'Ver' : 'Ver/editar') : 'Novo pedido';
     document.getElementById('mPedSub').textContent = editando ? 'Todas as informações do pedido num lugar só.' : 'Pedido feito no balcão ou pelo WhatsApp, com todas as informações.';
     document.getElementById('pSalvar').textContent = editando ? 'Salvar alterações' : 'Salvar pedido';
-    const st = document.getElementById('oArteSt').value;
-    document.getElementById('pSeloArte').innerHTML = st === 'Aprovada' ? '<span class="selo selo-ok">✓ Arte aprovada</span>' : (st === 'Enviada' ? '<span class="selo selo-pend">Arte em conferência</span>' : '<span class="selo selo-neutro">Sem arte</span>');
+    const pv = dj.provas || [], nEnv = pv.filter(x => x.status === 'Enviada').length, nAp = pv.filter(x => x.status === 'Aprovada').length;
+    document.getElementById('pSeloArte').innerHTML = nEnv ? '<span class="selo selo-pend">' + (nEnv + nAp > 1 ? nAp + ' de ' + (nEnv + nAp) + ' aprovadas' : 'Arte em conferência') + '</span>' : (nAp ? '<span class="selo selo-ok">✓ ' + (nAp > 1 ? nAp + ' artes aprovadas' : 'Arte aprovada') + '</span>' : '<span class="selo selo-neutro">' + (pv.length ? 'Arte em rascunho' : 'Sem arte') + '</span>');
     montarItens(dj.itens); mostrarCliente(); mostrarEntrega(); totalizar();
   });
 });

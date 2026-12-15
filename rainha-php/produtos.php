@@ -3,6 +3,7 @@ require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/arte.php';
 require_once __DIR__ . '/includes/codigo.php';
+require_once __DIR__ . '/includes/provas.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id = (int)post('id');
@@ -26,17 +27,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             elseif (!$antiga && post('foto_url') !== '') $foto = foto_externa(post('foto_url'));   // foto sugerida pela busca automática
         } catch (RuntimeException $x) { flash($x->getMessage(), 'danger'); go('produtos.php'); }
+        $extrasNovas = [];   // fotos extras enviadas agora
+        try { foreach (arquivos_enviados('fotos_extra') as $fa) $extrasNovas[] = arte_salvar($fa); }
+        catch (RuntimeException $x) { foreach ($extrasNovas as $n0) arte_apagar($n0); if ($foto && $foto !== $antiga) arte_apagar($foto); flash($x->getMessage(), 'danger'); go('produtos.php'); }
         $fid = (int)post('fornecedor_id');
         if ($fid) { $q = $pdo->prepare('SELECT COUNT(*) FROM fornecedores WHERE id=?'); $q->execute([$fid]); if (!$q->fetchColumn()) $fid = 0; }
         $v = [post('nome'), max(0, (int)post('estoque')), max(0, (float)post('valor_custo')), max(0, (float)post('valor_venda')), mb_substr(post('descricao'), 0, 200), $foto, post('no_catalogo') === '0' ? 0 : 1, $fid ?: null, $cod, $credito, mb_substr(trim(post('detalhes')), 0, 1500) ?: null, mb_substr(trim(post('categoria')), 0, 40) ?: null];
         if ($id) $pdo->prepare('UPDATE produtos SET nome=?, estoque=?, valor_custo=?, valor_venda=?, descricao=?, foto=?, no_catalogo=?, fornecedor_id=?, codigo_barras=?, foto_credito=?, detalhes=?, categoria=? WHERE id=?')->execute([...$v, $id]);
-        else $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito, detalhes, categoria) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')->execute($v);
+        else { $pdo->prepare('INSERT INTO produtos (nome, estoque, valor_custo, valor_venda, descricao, foto, no_catalogo, fornecedor_id, codigo_barras, foto_credito, detalhes, categoria) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')->execute($v); $id = (int)$pdo->lastInsertId(); }
         if ($antiga && $antiga !== $foto) arte_apagar($antiga);
+        // fotos extras: remove as marcadas e acrescenta as novas (até o limite)
+        $sobra = 0;
+        try {
+            $rem = (array)($_POST['foto_extra_remover'] ?? []);
+            foreach (produto_fotos($pdo, $id) as $fx) if (!empty($rem[$fx['id']])) { $pdo->prepare('DELETE FROM produto_fotos WHERE id = ? AND produto_id = ?')->execute([$fx['id'], $id]); arte_apagar($fx['arquivo']); }
+            $tem = count(produto_fotos($pdo, $id));
+            foreach ($extrasNovas as $n0) { if ($tem >= PRODUTO_FOTOS_MAX) { arte_apagar($n0); $sobra++; continue; } produto_foto_adicionar($pdo, $id, $n0); $tem++; }
+        } catch (Throwable) { foreach ($extrasNovas as $n0) arte_apagar($n0); $sobra = count($extrasNovas); }
+        if ($sobra) flash('Produto salvo. ' . $sobra . ' foto(s) extra(s) não entraram: o limite é ' . PRODUTO_FOTOS_MAX . ' fotos extras por produto.', 'warning');
         if ($falhaFoto) flash('Produto salvo, mas não foi possível baixar a foto escolhida. Tente de novo ou envie a sua foto.', 'warning');
-        else flash('Produto salvo.');
+        elseif (!$sobra) flash('Produto salvo.');
     } elseif (post('acao') === 'excluir') {
         $q = $pdo->prepare('SELECT foto FROM produtos WHERE id=?'); $q->execute([$id]);
         arte_apagar($q->fetchColumn() ?: null);
+        foreach (produto_fotos($pdo, $id) as $fx) arte_apagar($fx['arquivo']);
         $pdo->prepare('DELETE FROM produtos WHERE id=?')->execute([$id]);
         flash('Produto excluído. O histórico de vendas foi mantido.');
     }
@@ -46,6 +60,7 @@ $q = trim($_GET['q'] ?? '');
 $s = $pdo->prepare('SELECT p.*, f.nome AS fornecedor FROM produtos p LEFT JOIN fornecedores f ON f.id = p.fornecedor_id WHERE (p.nome LIKE ? OR p.codigo_barras LIKE ?) ORDER BY p.nome');
 $s->execute(["%$q%", "%$q%"]);
 $lista = $s->fetchAll();
+$extras = produto_fotos_todas($pdo);
 
 try { $categorias = $pdo->query("SELECT DISTINCT categoria FROM produtos WHERE categoria IS NOT NULL AND categoria <> '' ORDER BY categoria")->fetchAll(PDO::FETCH_COLUMN); } catch (Throwable) { $categorias = []; }
 $fornecedores = $pdo->query('SELECT id, nome FROM fornecedores ORDER BY nome')->fetchAll();
@@ -61,14 +76,17 @@ page_start('Produtos', 'produtos');
   <thead><tr><th>Produto</th><th>Fornecedor</th><th>Estoque</th><th>Custo</th><th>Venda</th><th>Lucro</th><th>Margem</th><th><span class="visually-hidden">Ações</span></th></tr></thead>
   <tbody>
   <?php foreach ($lista as $p): ?>
-    <tr><td data-label="Produto"><b><?= e($p['nome']) ?></b><?= $p['codigo_barras'] ? '<br><small class="text-secondary">' . e($p['codigo_barras']) . '</small>' : '' ?></td><td data-label="Fornecedor"><?= e($p['fornecedor'] ?? '—') ?></td>
+    <?php $ex = $extras[(int)$p['id']] ?? []; ?>
+    <tr><td data-label="Produto"><div class="d-flex align-items-center gap-2">
+        <?php if ($p['foto']): ?><img class="prod-mini" src="arte.php?produto=<?= (int)$p['id'] ?>&amp;mini=1&amp;v=<?= e(substr($p['foto'], 0, 8)) ?>" alt="" width="44" height="44" loading="lazy"><?php else: ?><span class="prod-mini" aria-hidden="true"><i class="bi bi-image"></i></span><?php endif; ?>
+        <span><b><?= e($p['nome']) ?></b><?= $p['codigo_barras'] ? '<br><small class="text-secondary">' . e($p['codigo_barras']) . '</small>' : '' ?><?= $ex ? '<br><small class="text-secondary"><i class="bi bi-images" aria-hidden="true"></i> +' . count($ex) . ' foto' . (count($ex) > 1 ? 's' : '') . '</small>' : '' ?></span></div></td><td data-label="Fornecedor"><?= e($p['fornecedor'] ?? '—') ?></td>
       <td data-label="Estoque"><?= (int)$p['estoque'] ?><?= $p['estoque'] <= 5 ? ' <span class="badge text-bg-danger">Baixo</span>' : '' ?></td>
       <td data-label="Custo"><?= brl($p['valor_custo']) ?></td><td data-label="Venda"><?= brl($p['valor_venda']) ?></td>
       <?php $lucro = $p['valor_venda'] - $p['valor_custo']; ?>
       <td data-label="Lucro"><span class="fw-semibold <?= $lucro < 0 ? 'text-danger' : '' ?>"><?= $lucro < 0 ? '− ' : '' ?><?= brl(abs($lucro)) ?></span></td>
       <td data-label="Margem"><?= $p['valor_venda'] > 0 ? round(($p['valor_venda'] - $p['valor_custo']) / $p['valor_venda'] * 100) : 0 ?>%</td>
       <td class="text-nowrap text-end ac-cell">
-        <button class="btn btn-icon" aria-label="Editar <?= e($p['nome']) ?>" data-bs-toggle="modal" data-bs-target="#mProd" data-json="<?= js($p) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+        <button class="btn btn-icon" aria-label="Editar <?= e($p['nome']) ?>" data-bs-toggle="modal" data-bs-target="#mProd" data-json="<?= js($p + ['fotos_extra' => array_map(fn($x) => ['id' => $x['id'], 'v' => substr($x['arquivo'], 0, 8)], $ex)]) ?>"><i class="bi bi-pencil" aria-hidden="true"></i></button>
         <button class="btn btn-icon" aria-label="Excluir <?= e($p['nome']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $p['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
       </td></tr>
   <?php endforeach; if (!$lista) echo '<tr><td colspan="8" class="text-secondary p-3">Nenhum produto encontrado.</td></tr>'; ?>
@@ -104,6 +122,11 @@ page_start('Produtos', 'produtos');
       <div class="row g-2 mt-1" id="fotosGrid"></div>
       <input type="hidden" name="foto_web" id="fotoOv"><input type="hidden" name="foto_credito" id="fotoCred">
     </div></div>
+  <div class="mb-3"><div class="form-label" id="fxT">Mais fotos <span class="text-secondary fw-normal">(opcional · aparecem na loja, no detalhe do produto · até <?= PRODUTO_FOTOS_MAX ?>)</span></div>
+    <div class="fotos-extra mb-2" id="fxLista" role="list" aria-labelledby="fxT"></div>
+    <label class="visually-hidden" for="pFotosExtra">Adicionar mais fotos</label>
+    <input class="form-control" id="pFotosExtra" name="fotos_extra[]" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+    <div class="form-text">Ex.: o produto de outro ângulo, em uso, com outra cor. Dá para escolher várias de uma vez.</div></div>
   <div class="mb-3"><label class="form-label" for="pForn">Fornecedor <span class="text-secondary fw-normal">(opcional)</span></label>
     <select class="form-select" id="pForn" name="fornecedor_id"><option value="">Sem fornecedor</option><?php foreach ($fornecedores as $fo): ?><option value="<?= $fo['id'] ?>"><?= e($fo['nome']) ?></option><?php endforeach; ?></select></div>
   <div class="mb-3"><label class="form-label" for="pCateg">Categoria na loja <span class="text-secondary fw-normal">(opcional · cria os filtros da vitrine, ex.: Canecas, Copos e garrafas)</span></label><input class="form-control" id="pCateg" name="categoria" list="listaCateg" maxlength="40" autocomplete="off"><datalist id="listaCateg"><?php foreach ($categorias as $cg): ?><option value="<?= e($cg) ?>"><?php endforeach; ?></datalist></div>
@@ -115,6 +138,12 @@ document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
   document.getElementById('fotoAtual').hidden = !(j && JSON.parse(j).foto);
   const cred = j ? JSON.parse(j).foto_credito : '';
   document.getElementById('fotoAtualCred').textContent = cred ? 'Crédito da foto: ' + cred : '';
+  const fx = document.getElementById('fxLista'); fx.innerHTML = '';
+  (j ? JSON.parse(j).fotos_extra || [] : []).forEach((f, i) => {
+    const d = document.createElement('div'); d.className = 'foto-extra'; d.setAttribute('role', 'listitem');
+    d.innerHTML = '<img src="arte.php?pfoto=' + f.id + '&mini=1&v=' + f.v + '" alt="Foto extra ' + (i + 1) + '"><label><input class="form-check-input mt-0" type="checkbox" name="foto_extra_remover[' + f.id + ']" value="1"> Remover</label>';
+    fx.append(d);
+  });
 });
 </script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>

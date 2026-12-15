@@ -84,7 +84,7 @@
         var n = opc.qtd(p.id), sem = Number(p.estoque) <= 0;
         html += '<button type="button" class="sel-prod' + (n ? ' on' : '') + '" data-id="' + p.id + '">'
           + (n ? '<span class="sel-n">' + n + '×</span>' : '') + miniProduto(p, 96)
-          + '<b>' + esc(p.nome) + '</b><span class="sel-preco">' + reais(p.valor_venda) + '</span>'
+          + '<b>' + esc(p.nome) + '</b><span class="sel-preco">' + (p.de ? '<s class="sel-de">' + reais(p.de) + '</s> ' : '') + reais(p.valor_venda) + (p.de ? ' <span class="sel-promo">promoção</span>' : '') + '</span>'
           + '<small class="' + (sem ? 'text-danger' : '') + '">' + (sem ? 'Sem estoque' : p.estoque + ' em estoque') + '</small></button>';
       });
       if (!achados.length) html += '<p class="text-secondary p-3 mb-0" style="grid-column:1/-1">Nenhum produto encontrado.</p>';

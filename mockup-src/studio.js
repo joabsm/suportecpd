@@ -29,7 +29,7 @@ const PROPORCOES = { '1:1': [1, 1], '4:5': [4, 5], '3:2': [3, 2], '16:9': [16, 9
 // Cada produto: geometria 3D + a "área de impressão" na textura (em frações da textura).
 // ang = quantos graus da volta o produto pode imprimir; ph/py = altura e posição vertical da área.
 const PRODUTOS = {
-  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 200, ph: 0.8, py: 0.1, tipo: 'cilindro' },
+  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 200, ph: 1, py: 0, tipo: 'cilindro' },   // a arte ocupa a altura toda (sem faixas em cima e embaixo)
   termico:  { nome: 'Copo térmico', sec: 'Tampa, base e alça', acab: ['metalico', 'jateado', 'fosco'], aca: 'jateado', corpo: '#c2336a', secCor: '#2a2a2e', ang: 230, ph: 0.72, py: 0.14, tipo: 'cilindro' },
   longdrink:{ nome: 'Copo long drink', sec: 'Detalhes', acab: ['brilhante'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 190, ph: 0.74, py: 0.14, tipo: 'cilindro' },
   squeeze:  { nome: 'Garrafa squeeze', sec: 'Tampa', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#c2336a', ang: 230, ph: 0.74, py: 0.14, tipo: 'cilindro' },
@@ -294,7 +294,13 @@ export async function create(stage, opts = {}) {
       bico.position.y = h; bico.castShadow = true;
       const base = disco(rB - parede, 0.04, piso);
       const fundo = new Mesh(new CylinderGeometry(rB, rB - 0.005, 0.012, 96), sec); fundo.position.y = 0.006;
-      const alca = curva(arco(rT * 0.93, h * 0.54, 0.40, h * 0.325, -1.42, 1.42, 0.85), 0.05, sec, 96);
+      // alça: as pontas entram na parede da caneca (antes ficava um vão entre a alça e o corpo)
+      const pAlca = arco(rT * 0.93, h * 0.54, 0.40, h * 0.325, -1.42, 1.42, 0.85);
+      const rAlt = y => rB + (rT - rB) * y / h;
+      const [xi, yi] = pAlca[0], [xf, yf] = pAlca[pAlca.length - 1];
+      pAlca.unshift([rAlt(yi) - 0.04, yi + 0.012], [(rAlt(yi) + xi) / 2, yi]);
+      pAlca.push([(rAlt(yf) + xf) / 2, yf], [rAlt(yf) - 0.04, yf - 0.012]);
+      const alca = curva(pAlca, 0.05, sec, 128);
       P.group.add(inner, bico, base, fundo, alca);
     },
     termico(P) {

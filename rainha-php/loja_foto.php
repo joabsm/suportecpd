@@ -1,14 +1,19 @@
 <?php
 // Foto de produto PÚBLICA (só de produtos publicados, com a loja ligada). Não serve arte de pedidos nem fotos de clientes.
-//   loja_foto.php?p=PRODUTO[&g=1|2]   (sem g: 240 px · g=1: vitrine, 640 px · g=2: detalhe, 1200 px)
+//   loja_foto.php?p=PRODUTO[&f=FOTO_EXTRA][&g=1|2]   (sem g: 240 px · g=1: vitrine, 640 px · g=2: detalhe, 1200 px)
 define('PUBLICA', 1);
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
 session_write_close();
 try {
     if (!loja_ativa($pdo)) { http_response_code(404); exit; }
-    $s = $pdo->prepare('SELECT foto FROM produtos WHERE id=? AND no_catalogo=1');
-    $s->execute([(int)($_GET['p'] ?? 0)]);
+    if (isset($_GET['f'])) {   // foto extra do produto
+        $s = $pdo->prepare('SELECT f.arquivo FROM produto_fotos f JOIN produtos p ON p.id = f.produto_id WHERE f.id=? AND p.id=? AND p.no_catalogo=1');
+        $s->execute([(int)$_GET['f'], (int)($_GET['p'] ?? 0)]);
+    } else {
+        $s = $pdo->prepare('SELECT foto FROM produtos WHERE id=? AND no_catalogo=1');
+        $s->execute([(int)($_GET['p'] ?? 0)]);
+    }
     $f = (string)$s->fetchColumn();
 } catch (Throwable) { http_response_code(404); exit; }
 $path = preg_match('/^[a-f0-9]{32}\.(jpg|png|webp)$/', $f) ? ARTE_DIR . '/' . $f : '';

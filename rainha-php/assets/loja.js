@@ -122,6 +122,18 @@
     $('dtDesc').textContent = p.desc || ''; $('dtDesc').hidden = !p.desc;
     $('dtDetalhes').textContent = p.detalhes || ''; $('dtDetalhes').hidden = !p.detalhes;
     $('dtFoto').innerHTML = p.fotoG ? `<img src="${esc(p.fotoG)}" alt="${esc(p.nome)}" decoding="async">` : '<i class="bi bi-gift" aria-hidden="true"></i>';
+    // galeria: foto principal + fotos extras (toque na miniatura para trocar)
+    let gal = $('dtGaleria');
+    if (!gal) { gal = document.createElement('div'); gal.id = 'dtGaleria'; gal.className = 'lj-galeria-mini'; gal.setAttribute('role', 'group'); gal.setAttribute('aria-label', 'Fotos do produto'); $('dtFoto').after(gal); }
+    const fotos = (p.fotoG ? [{g: p.fotoG, m: p.foto}] : []).concat(p.fotos || []);
+    gal.innerHTML = ''; gal.hidden = fotos.length < 2;
+    fotos.forEach((f, i) => {
+      const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Ver foto ' + (i + 1) + ' de ' + fotos.length); b.setAttribute('aria-current', i === 0 ? 'true' : 'false');
+      b.innerHTML = `<img src="${esc(f.m)}" alt="" loading="lazy">`;
+      b.onclick = () => { $('dtFoto').innerHTML = `<img src="${esc(f.g)}" alt="${esc(p.nome)} – foto ${i + 1}" decoding="async">`; gal.querySelectorAll('button').forEach(x => x.setAttribute('aria-current', x === b ? 'true' : 'false')); };
+      gal.append(b);
+    });
+    if (!p.fotoG && fotos.length) $('dtFoto').innerHTML = `<img src="${esc(fotos[0].g)}" alt="${esc(p.nome)}" decoding="async">`;
     $('dtCredito').textContent = p.credito ? 'Foto: ' + p.credito : ''; $('dtCredito').hidden = !p.credito;
     $('dtEscolher').dataset.id = id;
     mDet.show();

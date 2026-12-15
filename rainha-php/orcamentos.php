@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/loja.php';
 
 function orc_itens_post(): array {
     $d = (array)($_POST['d'] ?? []); $q = (array)($_POST['q'] ?? []); $v = (array)($_POST['v'] ?? []); $p = (array)($_POST['p'] ?? []);
@@ -100,7 +101,13 @@ $lista = $pdo->query('SELECT o.*, (SELECT COALESCE(SUM(i.quantidade * i.valor_un
 $itens = [];
 foreach ($pdo->query('SELECT orcamento_id, produto_id, descricao, quantidade, valor_unit FROM orcamento_itens ORDER BY id') as $i)
     $itens[$i['orcamento_id']][] = ['descricao' => $i['descricao'], 'quantidade' => (int)$i['quantidade'], 'valor_unit' => $i['valor_unit'], 'produto_id' => $i['produto_id']];
-$produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll();
+try { $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto, preco_promo, promo_ate FROM produtos ORDER BY nome')->fetchAll(); }
+catch (Throwable) { $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda, foto FROM produtos ORDER BY nome')->fetchAll(); }
+foreach ($produtos as &$pp0) {   // promoção de Minha loja: vale também no pedido/orçamento feito aqui (enquanto estiver no prazo)
+    $pl = preco_loja($pp0);
+    $pp0['valor_venda'] = $pl['preco']; $pp0['de'] = $pl['de']; $pp0['ate'] = $pl['ate'];
+    unset($pp0['preco_promo'], $pp0['promo_ate']);
+} unset($pp0);
 foreach ($produtos as &$pr) { $pr['foto'] = $pr['foto'] ? substr($pr['foto'], 0, 8) : null; $pr['id'] = (int)$pr['id']; } unset($pr);
 $clientes = $pdo->query('SELECT id, nome, telefone, foto FROM clientes ORDER BY nome')->fetchAll();
 foreach ($clientes as &$cl) { $cl['foto'] = $cl['foto'] ? substr($cl['foto'], 0, 8) : null; $cl['id'] = (int)$cl['id']; } unset($cl);

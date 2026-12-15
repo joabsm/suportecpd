@@ -347,9 +347,14 @@
   /* ---------------------------------------------------------------- salvar */
   function ligarSalvar() {
     var modal = function () { return window.bootstrap.Modal.getOrCreateInstance($('#mkModalSalvar')); };
+    (MK.produtos || []).forEach(function (p) { var o = document.createElement('option'); o.value = p.id; o.textContent = p.nome; $('#mkProdFoto').append(o); });
+    $('#mkPedido').addEventListener('change', function () { $('#mkPedEnvBox').hidden = !this.value; });
+    $('#mkProdFoto').addEventListener('change', function () { $('#mkProdModoBox').hidden = !this.value; });
     $('#mkSalvar').addEventListener('click', function () {
       $('#mkNome').value = atual.nome || (api.produtos[st.produto].nome + ' — ' + new Date().toLocaleDateString('pt-BR'));
       $('#mkPedido').value = atual.pedido ? String(atual.pedido) : '';
+      $('#mkPedEnvBox').hidden = !$('#mkPedido').value; $('#mkPedEnviar').checked = true;
+      $('#mkProdFoto').value = ''; $('#mkProdModoBox').hidden = true;
       $('#mkNovoBox').hidden = !atual.id; $('#mkNovo').checked = false;
       $('#mkSalvarErro').hidden = true;
       modal().show();
@@ -365,6 +370,9 @@
         fd.append('nome', $('#mkNome').value.trim() || 'Mockup');
         fd.append('produto', st.produto);
         fd.append('pedido_id', $('#mkPedido').value || '');
+        fd.append('pedido_status', $('#mkPedEnviar').checked ? 'Enviada' : 'Rascunho');
+        fd.append('produto_id', $('#mkProdFoto').value || '');
+        fd.append('produto_modo', (document.querySelector('input[name="mkProdModo"]:checked') || {}).value || 'extra');
         var proj = api.estado(); if (proj.cena.fundo === 'imagem') proj.cena.fundo = 'gradiente';
         fd.append('projeto', JSON.stringify(proj));
         fd.append('imagem', img, 'mockup.png');

@@ -376,3 +376,32 @@ CREATE TABLE mockups (
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
+
+-- Artes que a Rainha envia para a cliente aprovar (um pedido pode ter várias: uma por produto, por exemplo).
+-- pedidos.arte_arquivo / arte_status / arte_visao continuam como resumo: a primeira arte e a situação geral.
+CREATE TABLE pedido_provas (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  arquivo VARCHAR(80) NOT NULL,                 -- imagem (pasta uploads)
+  rotulo VARCHAR(120) NULL,                     -- ex.: "Caneca da Ana", "Copo — lado B"
+  visao VARCHAR(12) NOT NULL DEFAULT 'foto',    -- como a cliente vê: 'foto' ou o produto em 3D (caneca, copo...)
+  status VARCHAR(10) NOT NULL DEFAULT 'Enviada', -- Rascunho (só a Rainha vê), Enviada (aguardando a cliente), Aprovada
+  mockup_id INT NULL,                           -- quando veio do Mockup 3D
+  ordem INT NOT NULL DEFAULT 0,
+  aprovado_em DATETIME NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_prova_pedido (pedido_id),
+  FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE,
+  FOREIGN KEY (mockup_id) REFERENCES mockups(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Fotos extras do produto (a principal continua em produtos.foto); aparecem na loja, no detalhe do produto
+CREATE TABLE produto_fotos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  produto_id INT NOT NULL,
+  arquivo VARCHAR(80) NOT NULL,
+  ordem INT NOT NULL DEFAULT 0,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_pfoto_produto (produto_id),
+  FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

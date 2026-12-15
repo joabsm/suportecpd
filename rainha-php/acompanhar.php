@@ -5,6 +5,7 @@ require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
 require __DIR__ . '/includes/cartao.php';
+require_once __DIR__ . '/includes/provas.php';
 require __DIR__ . '/includes/cancelamento.php';
 
 $loja = 'Rainha dos Personalizados';
@@ -65,11 +66,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
                     } catch (Throwable) { $cancErro = 'Não foi possível cancelar agora. Tente de novo ou fale com a loja pelo WhatsApp.'; }
                     $s->execute([$numero]); $r = $s->fetch();
                 }
-                if (post('acao') === 'aprovar' && $r['arte_arquivo'] && $r['arte_status'] === 'Enviada') {   // a cliente aprova a arte
-                    $pdo->prepare("UPDATE pedidos SET arte_status='Aprovada' WHERE id=? AND arte_status='Enviada'")->execute([$numero]);
-                    $r['arte_status'] = 'Aprovada'; $okMsg = 'Arte aprovada! Obrigada. Já podemos seguir com a produção.';
+                if (post('acao') === 'aprovar' && $r['arte_status'] === 'Enviada') {   // a cliente aprova uma arte (ou todas, sem "prova")
+                    try { $nAp = provas_aprovar($pdo, $numero, (int)post('prova') ?: null); } catch (Throwable) { $nAp = 0; }
+                    if ($nAp) {
+                        $s->execute([$numero]); $r = $s->fetch();
+                        $okMsg = $r['arte_status'] === 'Aprovada' ? ($nAp > 1 ? 'Artes aprovadas! Obrigada. Já podemos seguir com a produção.' : 'Arte aprovada! Obrigada. Já podemos seguir com a produção.') : 'Arte aprovada! Falta aprovar as outras artes abaixo.';
+                    }
                 }
                 $o = $r;
+                $provasCli = []; try { $provasCli = provas_do_pedido($pdo, $numero, true); } catch (Throwable) {}
                 try { $px = pix_do_pedido($pdo, $numero); } catch (Throwable) { $px = null; }
                 $q = $pdo->prepare('SELECT descricao, quantidade, valor_unit FROM pedido_itens WHERE pedido_id=? ORDER BY id');
                 $q->execute([$numero]);
@@ -128,7 +133,7 @@ loja_cabecalho('acompanhar');
       try { $pixPronto = mp_cfg($pdo)['pronto']; $cfgCart = cartao_cfg($pdo); $ct = cartao_do_pedido($pdo, (int)$o['id']); } catch (Throwable) {}
       $stPix = $px ? ($px['status'] === 'Aguardando' && pix_vencido($px) ? 'Expirado' : $px['status']) : ((string)$o['pgto_status'] ?: '');
   ?>
-  <section class="lj-cartao" aria-labelledby="hPed" data-pag="<?= e(number_format((float)$o['valor'], 2, '.', '') . '|' . number_format((float)$o['pago'], 2, '.', '') . '|' . $stPix) ?>" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-canc="<?= e(pedido_cancel_pendente($o) ? 'pedido' : substr(md5((string)($o['cancel_resposta'] ?? '')), 0, 6)) ?>" data-numero="<?= (int)$o['id'] ?>" data-arte="<?= e(($o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true)) ? $o['arte_status'] . substr((string)$o['arte_arquivo'], 0, 8) : '') ?>">
+  <section class="lj-cartao" aria-labelledby="hPed" data-pag="<?= e(number_format((float)$o['valor'], 2, '.', '') . '|' . number_format((float)$o['pago'], 2, '.', '') . '|' . $stPix) ?>" data-status="<?= e($o['status']) ?>" data-rotulo="<?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?>" data-texto="<?= e(LOJA_STATUS_TEXTO[$o['status']] ?? '') ?>" data-canc="<?= e(pedido_cancel_pendente($o) ? 'pedido' : substr(md5((string)($o['cancel_resposta'] ?? '')), 0, 6)) ?>" data-numero="<?= (int)$o['id'] ?>" data-arte="<?= e(!empty($provasCli) ? $o['arte_status'] . '|' . implode(',', array_map(fn($x) => $x['id'] . substr($x['status'], 0, 1) . substr((string)$x['arquivo'], 0, 4), $provasCli)) : '') ?>">
     <div class="lj-cartao-cab">
       <h2 id="hPed">Pedido nº <?= (int)$o['id'] ?></h2><span class="espaco"></span>
       <span class="lj-selo-status <?= LOJA_ST_CLASSE[$o['status']] ?? 'st-recebido' ?>"><?= e($o['status'] === 'Novo' ? 'Recebido' : $o['status']) ?></span>
@@ -248,28 +253,42 @@ loja_cabecalho('acompanhar');
   </section>
   <?php endif; ?>
   <?php
-    $temArte = $o['arte_arquivo'] && in_array($o['arte_status'], ['Enviada', 'Aprovada'], true);
+    $temArte = !empty($provasCli);
     if ($temArte && !$cancelado):
-        $urlArte = 'arte_publica.php?f=' . rawurlencode($o['arte_arquivo']) . '&g=1';
-        $em3d = isset(LOJA_VISOES[$o['arte_visao']]) && $o['arte_visao'] !== 'foto';
+        $nEnvC = count(array_filter($provasCli, fn($x) => $x['status'] === 'Enviada'));
+        $varias = count($provasCli) > 1; $algum3d = false;
   ?>
   <section class="lj-cartao" id="secArte" aria-labelledby="hArte">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-      <h2 id="hArte"><i class="bi bi-palette" aria-hidden="true"></i> Arte do seu pedido</h2>
-      <?= $o['arte_status'] === 'Aprovada' ? '<span class="lj-selo-status selo-pago"><i class="bi bi-check-lg" aria-hidden="true"></i> Arte aprovada</span>' : '<span class="lj-selo-status selo-pendente">Aguardando a sua aprovação</span>' ?>
+      <h2 id="hArte"><i class="bi bi-palette" aria-hidden="true"></i> <?= $varias ? 'Artes do seu pedido' : 'Arte do seu pedido' ?></h2>
+      <?= $nEnvC === 0 ? '<span class="lj-selo-status selo-pago"><i class="bi bi-check-lg" aria-hidden="true"></i> ' . ($varias ? 'Artes aprovadas' : 'Arte aprovada') . '</span>' : '<span class="lj-selo-status selo-pendente">' . ($varias ? $nEnvC . ' aguardando a sua aprovação' : 'Aguardando a sua aprovação') . '</span>' ?>
     </div>
     <?php if ($okMsg): ?><div class="alert alert-success py-2" role="status"><?= e($okMsg) ?></div><?php endif; ?>
-    <p class="small text-secondary mb-2"><?= $o['arte_status'] === 'Aprovada' ? 'Você aprovou esta arte. Se precisar de qualquer ajuste, fale com a gente.' : 'Veja com atenção: nome, cores e textos. Se estiver tudo certo, toque em “Aprovar arte”. Se quiser mudar algo, toque em “Pedir ajuste”.' ?></p>
-    <button type="button" class="lj-arte-img" data-ampliar="<?= e($urlArte) ?>" aria-label="Ampliar a arte do pedido"><img src="<?= e($urlArte) ?>" alt="Arte do pedido nº <?= (int)$o['id'] ?>" loading="lazy"></button>
-    <div class="d-flex flex-wrap gap-2 mt-3">
-      <?php if ($em3d): ?><button type="button" class="btn btn-primary" data-ver3d data-src="<?= e($urlArte) ?>" data-modelo="<?= e($o['arte_visao']) ?>"><i class="bi bi-badge-3d" aria-hidden="true"></i> Ver em 3D</button><?php endif; ?>
-      <?php if ($o['arte_status'] === 'Enviada'): ?>
-        <form method="post" class="d-inline"><?= csrf_field() ?><input type="hidden" name="acao" value="aprovar"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
-          <button class="btn btn-success"><i class="bi bi-check-circle" aria-hidden="true"></i> Aprovar arte</button></form>
-        <?php if ($zapLoja !== ''): ?><a class="btn btn-outline-secondary" href="<?= e(wa_link($zapLoja, 'Olá! Sobre a arte do meu pedido nº ' . (int)$o['id'] . ': gostaria de pedir um ajuste. ')) ?>" target="_blank" rel="noopener"><i class="bi bi-chat-dots" aria-hidden="true"></i> Pedir ajuste</a><?php endif; ?>
-      <?php endif; ?>
+    <p class="small text-secondary mb-2"><?= $nEnvC === 0 ? ($varias ? 'Você aprovou todas as artes.' : 'Você aprovou esta arte.') . ' Se precisar de qualquer ajuste, fale com a gente.' : 'Veja com atenção: nome, cores e textos. Se estiver tudo certo, toque em “Aprovar”. Se quiser mudar algo, toque em “Pedir ajuste”.' ?></p>
+    <div class="lj-provas">
+    <?php foreach ($provasCli as $i => $x):
+        $urlArte = 'arte_publica.php?f=' . rawurlencode($x['arquivo']) . '&g=1';
+        $em3d = isset(LOJA_VISOES[$x['visao']]) && $x['visao'] !== 'foto'; if ($em3d) $algum3d = true;
+        $nm = prova_nome($x, $i); ?>
+      <article class="lj-prova" aria-label="<?= e($nm) ?>">
+        <?php if ($varias): ?><div class="d-flex justify-content-between align-items-center gap-2 mb-2"><h3 class="fs-6 fw-bold mb-0"><?= e($nm) ?></h3><?= $x['status'] === 'Aprovada' ? '<span class="lj-selo-status selo-pago"><i class="bi bi-check-lg" aria-hidden="true"></i> Aprovada</span>' : '<span class="lj-selo-status selo-pendente">Para aprovar</span>' ?></div><?php endif; ?>
+        <button type="button" class="lj-arte-img" data-ampliar="<?= e($urlArte) ?>" aria-label="Ampliar: <?= e($nm) ?>"><img src="<?= e($urlArte) ?>" alt="<?= e($nm) ?> do pedido nº <?= (int)$o['id'] ?>" loading="lazy"></button>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <?php if ($em3d): ?><button type="button" class="btn btn-primary btn-sm" data-ver3d data-src="<?= e($urlArte) ?>" data-modelo="<?= e($x['visao']) ?>"><i class="bi bi-badge-3d" aria-hidden="true"></i> Ver em 3D</button><?php endif; ?>
+          <?php if ($x['status'] === 'Enviada'): ?>
+            <form method="post" class="d-inline"><?= csrf_field() ?><input type="hidden" name="acao" value="aprovar"><input type="hidden" name="prova" value="<?= (int)$x['id'] ?>"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
+              <button class="btn btn-success btn-sm"><i class="bi bi-check-circle" aria-hidden="true"></i> <?= $varias ? 'Aprovar esta arte' : 'Aprovar arte' ?></button></form>
+            <?php if ($zapLoja !== ''): ?><a class="btn btn-outline-secondary btn-sm" href="<?= e(wa_link($zapLoja, 'Olá! Sobre a arte do meu pedido nº ' . (int)$o['id'] . ($varias ? ' (' . $nm . ')' : '') . ': gostaria de pedir um ajuste. ')) ?>" target="_blank" rel="noopener"><i class="bi bi-chat-dots" aria-hidden="true"></i> Pedir ajuste</a><?php endif; ?>
+          <?php endif; ?>
+        </div>
+      </article>
+    <?php endforeach; ?>
     </div>
-    <?php if ($em3d): ?><div class="form-text mt-2">A visão em 3D é uma simulação para você imaginar o resultado. Pode haver pequenas diferenças no produto final.</div><?php endif; ?>
+    <?php if ($nEnvC > 1): ?>
+      <form method="post" class="mt-3"><?= csrf_field() ?><input type="hidden" name="acao" value="aprovar"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>">
+        <button class="btn btn-success w-100"><i class="bi bi-check2-all" aria-hidden="true"></i> Aprovar todas as <?= $nEnvC ?> artes</button></form>
+    <?php endif; ?>
+    <?php if ($algum3d): ?><div class="form-text mt-2">A visão em 3D é uma simulação para você imaginar o resultado. Pode haver pequenas diferenças no produto final.</div><?php endif; ?>
   </section>
   <?php endif; ?>
   <?php endif; ?>

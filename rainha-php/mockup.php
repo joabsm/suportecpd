@@ -8,7 +8,9 @@ try {
 } catch (Throwable $x) { $pedidos = []; }
 $lista = [];
 foreach ($pedidos as $p) $lista[] = ['id' => (int)$p['id'], 'rotulo' => '#' . $p['id'] . ' · ' . $p['cliente_nome'] . ($p['descricao'] ? ' — ' . mb_strimwidth((string)$p['descricao'], 0, 36, '…') : ''), 'arte' => (bool)$p['tem_arte']];
-$mk = ['csrf' => $_SESSION['csrf'] ?? '', 'pedidos' => $lista, 'pedidoInicial' => (int)($_GET['pedido'] ?? 0), 'abrir' => (int)($_GET['abrir'] ?? 0)];
+$prods = [];
+try { foreach ($pdo->query('SELECT id, nome FROM produtos ORDER BY nome') as $p) $prods[] = ['id' => (int)$p['id'], 'nome' => $p['nome']]; } catch (Throwable) {}
+$mk = ['csrf' => csrf(), 'pedidos' => $lista, 'produtos' => $prods, 'pedidoInicial' => (int)($_GET['pedido'] ?? 0), 'abrir' => (int)($_GET['abrir'] ?? 0)];
 
 $GLOBALS['scripts_extra'] = '<script>window.MK=' . json_encode($mk, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) . ';</script>'
     . '<script src="assets/mockup-studio.js?v=' . e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '0') . '"></script>'
@@ -173,6 +175,14 @@ page_start('Mockup 3D', 'mockup');
       <input class="form-control mb-3" id="mkNome" maxlength="120" placeholder="Ex.: Caneca da Maria — formatura">
       <label class="form-label" for="mkPedido">Vincular a um pedido (opcional)</label>
       <select class="form-select" id="mkPedido"><option value="">Sem pedido</option></select>
+      <div class="form-check mt-2" id="mkPedEnvBox" hidden><input class="form-check-input" type="checkbox" id="mkPedEnviar" checked><label class="form-check-label" for="mkPedEnviar">Mostrar para a cliente aprovar</label>
+        <div class="form-text mt-0">O mockup entra nas artes do pedido. Desmarcado, fica como rascunho (só você vê).</div></div>
+      <label class="form-label mt-3" for="mkProdFoto">Salvar também como foto de um produto (opcional)</label>
+      <select class="form-select" id="mkProdFoto"><option value="">Não salvar em produto</option></select>
+      <div class="d-flex flex-wrap gap-3 mt-2" id="mkProdModoBox" hidden role="radiogroup" aria-label="Tipo de foto do produto">
+        <label class="form-check m-0"><input class="form-check-input" type="radio" name="mkProdModo" value="extra" checked> <span class="form-check-label">Foto extra (aparece na loja)</span></label>
+        <label class="form-check m-0"><input class="form-check-input" type="radio" name="mkProdModo" value="principal"> <span class="form-check-label">Foto principal</span></label>
+      </div>
       <div class="form-check mt-3" id="mkNovoBox" hidden><input class="form-check-input" type="checkbox" id="mkNovo"><label class="form-check-label" for="mkNovo">Salvar como um mockup novo (não substituir o aberto)</label></div>
       <div class="text-danger small mt-2" id="mkSalvarErro" hidden></div>
     </div>

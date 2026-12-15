@@ -486,3 +486,25 @@ body.adm-pedidos .adm-conteudo{max-width:none}
 .acoes-mini .btn-ver{margin-left:auto}
 .acoes-mini .icones{display:flex;flex-wrap:wrap;width:100%;justify-content:space-between;border-top:1px dashed var(--bd);padding-top:4px;margin-top:2px}
 .arte-atual-box{display:flex;align-items:center;gap:12px;margin-bottom:14px}.arte-atual-box[hidden]{display:none}
+
+/* v1.0.15: várias artes por pedido */
+.arte-thumb.prova-aprovada{outline:2px solid var(--verde);outline-offset:1px}
+.arte-thumb.prova-enviada{outline:2px solid var(--dourado);outline-offset:1px}
+.arte-thumb.prova-rascunho{outline:2px dashed var(--bd);outline-offset:1px;opacity:.8}
+.provas-lista{display:grid;gap:10px;margin-bottom:10px}
+.prova-linha{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:start;padding:10px;border:1px solid var(--bd);border-radius:14px;background:#fff}
+.prova-linha .arte-thumb{width:64px;height:64px;object-fit:cover;border-radius:10px}
+.prova-campos{min-width:0}
+.prova-campos .form-select{flex:1 1 150px;min-width:0}
+.prova-rem{display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--vermelho);white-space:nowrap;cursor:pointer}
+.provas-novas{display:grid;gap:6px;margin-top:8px}
+.prova-nova{display:grid;grid-template-columns:auto minmax(0,140px) 1fr;gap:8px;align-items:center;color:var(--marinho)}
+@media (max-width:575.98px){.prova-linha{grid-template-columns:56px 1fr}.prova-rem{grid-column:2}.prova-nova{grid-template-columns:auto 1fr}.prova-nova input{grid-column:1/-1}}
+/* fotos extras do produto */
+.fotos-extra{display:flex;flex-wrap:wrap;gap:10px}
+.foto-extra{position:relative;width:84px}
+.foto-extra img{width:84px;height:84px;object-fit:cover;border-radius:12px;border:1px solid var(--bd)}
+.foto-extra label{display:flex;align-items:center;gap:4px;font-size:.75rem;color:var(--vermelho);margin-top:4px;cursor:pointer}
+.prod-mini{width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--bd);background:var(--bg2);display:inline-flex;align-items:center;justify-content:center;color:var(--pri);flex-shrink:0}
+.sel-de{color:#8a7a82;font-weight:400;font-size:.85em}
+.sel-promo{display:inline-block;background:var(--vermelho);color:#fff;border-radius:999px;padding:0 6px;font-size:.68rem;font-weight:700;vertical-align:middle}
