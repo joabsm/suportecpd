@@ -508,3 +508,21 @@ body.adm-pedidos .adm-conteudo{max-width:none}
 .prod-mini{width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--bd);background:var(--bg2);display:inline-flex;align-items:center;justify-content:center;color:var(--pri);flex-shrink:0}
 .sel-de{color:#8a7a82;font-weight:400;font-size:.85em}
 .sel-promo{display:inline-block;background:var(--vermelho);color:#fff;border-radius:999px;padding:0 6px;font-size:.68rem;font-weight:700;vertical-align:middle}
+
+/* Som e aviso de pedido novo / pagamento confirmado */
+.adm-som{border-top:1px solid var(--bd);margin-top:8px;padding:10px 8px 4px}
+.adm-som .form-check{font-size:.88rem}
+.adm-toasts{position:fixed;right:16px;bottom:16px;z-index:1090;display:grid;gap:10px;width:min(360px,calc(100vw - 32px))}
+@media(max-width:991.98px){.adm-toasts{bottom:84px}}
+.adm-toast{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;background:#fff;border:1px solid var(--bd);border-left:5px solid var(--pri);border-radius:14px;padding:12px 12px 12px 14px;box-shadow:0 12px 32px rgba(29,43,79,.18);animation:toastEntra .35s ease}
+.adm-toast.pago{border-left-color:var(--verde)}
+.adm-toast .ico{font-size:1.4rem;color:var(--pri)}
+.adm-toast.pago .ico{color:var(--verde)}
+.adm-toast a{color:var(--marinho);text-decoration:none;min-width:0}
+.adm-toast a b{display:block}
+.adm-toast a span{display:block;font-size:.85rem;color:#6b5b62;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-toast .adm-toast-som{grid-column:1/-1;justify-self:start}
+@keyframes toastEntra{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.btn-sino.tocando i{animation:sinoBalanca .8s ease 2}
+@keyframes sinoBalanca{0%,100%{transform:rotate(0)}20%{transform:rotate(18deg)}40%{transform:rotate(-14deg)}60%{transform:rotate(9deg)}80%{transform:rotate(-5deg)}}
+@media (prefers-reduced-motion:reduce){.adm-toast,.btn-sino.tocando i{animation:none}}

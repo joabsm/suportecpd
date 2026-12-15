@@ -60,5 +60,5 @@ if (PHP_SAPI !== 'cli' && empty($_SESSION['user'])) lembrar_restaurar($pdo);   /
 if (!defined('PUBLICA')) {
     if (empty($_SESSION['user'])) go('login.php');
     if (time() - ($_SESSION['t'] ?? 0) > 7200) { unset($_SESSION['user']); if (!lembrar_restaurar($pdo)) go('login.php'); } // 2h sem uso (a menos que o aparelho esteja lembrado)
-    $_SESSION['t'] = time();
+    if (!defined('SEM_ATIVIDADE')) $_SESSION['t'] = time();   // consultas automáticas (som de pedido novo, Pix) não contam como uso
 }

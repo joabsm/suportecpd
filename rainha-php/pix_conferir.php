@@ -1,6 +1,7 @@
 <?php
 // Usado pela tela Pedidos (Rainha, com login): confere no Mercado Pago os Pix e os pagamentos com cartão que estão aguardando
 // e avisa se algum foi pago. Também confere, no máximo a cada 3 minutos, os pagamentos com cartão de clientes que não voltaram para a loja.
+const SEM_ATIVIDADE = true;   // consulta automática: não renova o tempo de sessão
 require __DIR__ . '/includes/init.php';
 require __DIR__ . '/includes/cartao.php';
 
