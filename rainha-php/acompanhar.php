@@ -6,6 +6,7 @@ require __DIR__ . '/includes/loja.php';
 require __DIR__ . '/includes/webpush.php';
 require __DIR__ . '/includes/cartao.php';
 require_once __DIR__ . '/includes/provas.php';
+require_once __DIR__ . '/includes/eventos.php';
 require __DIR__ . '/includes/cancelamento.php';
 
 $loja = 'Rainha dos Personalizados';
@@ -59,9 +60,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
                         elseif (pedido_cancel_pendente($r)) $cancErro = 'Você já pediu o cancelamento deste pedido. A loja vai responder em breve.';
                         elseif ($r['status'] === 'Novo' && pedido_pago_ativo($pdo, $numero) <= 0.009) {
                             $rc = pedido_cancelar($pdo, $numero, 'Cliente', $motivoC, false);
-                            if ($rc['ok']) $cancMsg = 'Pedido cancelado. Se mudar de ideia, é só fazer um novo pedido.'; else $cancErro = $rc['msg'];
+                            if ($rc['ok']) { $cancMsg = 'Pedido cancelado. Se mudar de ideia, é só fazer um novo pedido.'; evento_registrar($pdo, 'cancelado', $numero, 'Pedido nº ' . $numero . ' cancelado pela cliente', $r['cliente_nome'] . ($motivoC !== '' ? ' · ' . $motivoC : '')); }
+                            else $cancErro = $rc['msg'];
                         } else {
-                            if (pedido_pedir_cancelamento($pdo, $numero, $motivoC)) $cancMsg = 'Pedido de cancelamento enviado. A loja vai analisar e responder aqui nesta página.'; else $cancErro = 'Não foi possível pedir o cancelamento agora. Fale com a loja pelo WhatsApp.';
+                            if (pedido_pedir_cancelamento($pdo, $numero, $motivoC)) { $cancMsg = 'Pedido de cancelamento enviado. A loja vai analisar e responder aqui nesta página.'; evento_registrar($pdo, 'cancel_pedido', $numero, 'Cancelamento solicitado · pedido nº ' . $numero, $r['cliente_nome'] . ' pediu para cancelar' . ($motivoC !== '' ? ': ' . $motivoC : '. Aceite ou recuse.')); }
+                            else $cancErro = 'Não foi possível pedir o cancelamento agora. Fale com a loja pelo WhatsApp.';
                         }
                     } catch (Throwable) { $cancErro = 'Não foi possível cancelar agora. Tente de novo ou fale com a loja pelo WhatsApp.'; }
                     $s->execute([$numero]); $r = $s->fetch();
@@ -70,6 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
                     try { $nAp = provas_aprovar($pdo, $numero, (int)post('prova') ?: null); } catch (Throwable) { $nAp = 0; }
                     if ($nAp) {
                         $s->execute([$numero]); $r = $s->fetch();
+                        evento_registrar($pdo, 'arte', $numero, ($nAp > 1 ? $nAp . ' artes aprovadas' : 'Arte aprovada') . ' · pedido nº ' . $numero, $r['cliente_nome'] . ($r['arte_status'] === 'Aprovada' ? ' aprovou. Pode seguir com a produção.' : ' aprovou. Ainda falta aprovar outras artes.'));
                         $okMsg = $r['arte_status'] === 'Aprovada' ? ($nAp > 1 ? 'Artes aprovadas! Obrigada. Já podemos seguir com a produção.' : 'Arte aprovada! Obrigada. Já podemos seguir com a produção.') : 'Arte aprovada! Falta aprovar as outras artes abaixo.';
                     }
                 }

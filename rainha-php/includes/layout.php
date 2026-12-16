@@ -117,8 +117,10 @@ function page_start(string $title, string $active): void {
 <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
 <link href="assets/style.css?v=<?= $v ?>" rel="stylesheet">
 </head>
-<?php $nov = [0, 0]; try { global $pdo; $nov = [(int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM pedidos WHERE origem = 'Site'")->fetchColumn(), (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM pedido_pagamentos WHERE mp_pagamento IS NOT NULL OR mp_order IS NOT NULL')->fetchColumn()]; } catch (Throwable) {} ?>
-<body class="adm adm-<?= e($active) ?>" data-novidades="<?= $nov[0] ?>,<?= $nov[1] ?>">
+<?php $nov = [0, 0, 0]; global $pdo;
+  try { $nov[0] = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM pedidos WHERE origem = 'Site'")->fetchColumn(); $nov[1] = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM pedido_pagamentos WHERE mp_pagamento IS NOT NULL OR mp_order IS NOT NULL')->fetchColumn(); } catch (Throwable) {}
+  try { $nov[2] = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM painel_eventos')->fetchColumn(); } catch (Throwable) {} ?>
+<body class="adm adm-<?= e($active) ?>" data-novidades="<?= implode(',', $nov) ?>">
 <a class="visually-hidden-focusable adm-pular" href="#conteudo">Pular para o conteúdo</a>
 <div class="adm-shell">
 <aside class="adm-side d-none d-lg-flex" aria-label="Menu do sistema">
@@ -152,6 +154,8 @@ function page_start(string $title, string $active): void {
         <div class="adm-avisos-cab mb-1"><i class="bi bi-volume-up" aria-hidden="true"></i> Som dos avisos <span class="fw-normal text-secondary">(neste aparelho)</span></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somPedido"><label class="form-check-label" for="somPedido">Pedido novo do site</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somPago"><label class="form-check-label" for="somPago">Pagamento confirmado (Pix ou cartão)</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somCancel"><label class="form-check-label" for="somCancel">Cancelamento pela cliente</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somArte"><label class="form-check-label" for="somArte">Arte aprovada pela cliente</label></div>
         <div class="d-flex gap-2 align-items-center mt-2">
           <label class="visually-hidden" for="somTipo">Som do pedido novo</label>
           <select class="form-select form-select-sm" id="somTipo"><option value="sino">Sino (ding-dong)</option><option value="plim">Plim</option><option value="fanfarra">Fanfarra</option></select>

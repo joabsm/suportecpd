@@ -29,7 +29,7 @@ const PROPORCOES = { '1:1': [1, 1], '4:5': [4, 5], '3:2': [3, 2], '16:9': [16, 9
 // Cada produto: geometria 3D + a "área de impressão" na textura (em frações da textura).
 // ang = quantos graus da volta o produto pode imprimir; ph/py = altura e posição vertical da área.
 const PRODUTOS = {
-  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 200, ph: 1, py: 0, tipo: 'cilindro' },   // a arte ocupa a altura toda (sem faixas em cima e embaixo)
+  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 150, ph: 1, py: 0, tipo: 'cilindro' },   // arte na altura toda, centrada na frente, terminando antes da alça com o mesmo espaço dos dois lados
   termico:  { nome: 'Copo térmico', sec: 'Tampa, base e alça', acab: ['metalico', 'jateado', 'fosco'], aca: 'jateado', corpo: '#c2336a', secCor: '#2a2a2e', ang: 230, ph: 0.72, py: 0.14, tipo: 'cilindro' },
   longdrink:{ nome: 'Copo long drink', sec: 'Detalhes', acab: ['brilhante'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 190, ph: 0.74, py: 0.14, tipo: 'cilindro' },
   squeeze:  { nome: 'Garrafa squeeze', sec: 'Tampa', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#c2336a', ang: 230, ph: 0.74, py: 0.14, tipo: 'cilindro' },

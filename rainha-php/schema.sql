@@ -179,6 +179,16 @@ CREATE TABLE pedido_artes (
   FOREIGN KEY (pedido_id) REFERENCES pedidos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Acontecimentos feitos pela cliente que o painel avisa com som (cancelou, pediu cancelamento, aprovou arte)
+CREATE TABLE painel_eventos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  tipo VARCHAR(20) NOT NULL,          -- 'cancelado', 'cancel_pedido', 'arte'
+  pedido_id INT NULL,
+  titulo VARCHAR(150) NOT NULL,
+  texto VARCHAR(250) NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 CREATE TABLE push_inscricoes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   pedido_id INT NOT NULL,
