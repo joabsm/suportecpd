@@ -15,7 +15,7 @@ $p = in_array($_GET['p'] ?? '', ['mes', 'passado', '30', 'tudo'], true) ? $_GET[
 // (A venda gerada por um pedido não entra de novo: o dinheiro já veio pelos pagamentos do pedido.)
 // Pagamentos devolvidos (pedido cancelado) não entram. Pedidos cancelados/excluídos sem entrega aparecem como "Controle": listados, mas nunca somados.
 $base = "SELECT v.data_venda AS dia, 'E' AS tipo, CONCAT('Venda #', v.id, IF(c.nome IS NULL, '', CONCAT(' – ', c.nome))) AS descr, v.forma_pagamento AS forma, v.total AS valor, v.id AS ordem, NULL AS pago, NULL AS devolvido, NULL AS quem, NULL AS obs
-      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id LEFT JOIN pedidos po ON po.venda_id = v.id WHERE po.id IS NULL
+      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.pedido_id IS NULL
     UNION ALL
     SELECT g.data_pagamento, 'E', CONCAT('Pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.valor, g.id, NULL, NULL, NULL, NULL
       FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0

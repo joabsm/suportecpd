@@ -2,7 +2,7 @@
 function nav_itens(): array {
     return [
         'Principal' => ['index' => ['house', 'Início'], 'orcamentos' => ['file-earmark-text', 'Orçamentos'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'cancelados' => ['x-circle', 'Cancelados'], 'vendas' => ['cart3', 'Vendas'], 'clientes' => ['people', 'Clientes'], 'produtos' => ['box-seam', 'Produtos'], 'scanner' => ['upc-scan', 'Scanner'], 'fornecedores' => ['truck', 'Fornecedores'], 'catalogo' => ['shop', 'Minha loja'], 'mockup' => ['badge-3d', 'Mockup 3D']],
-        'Financeiro' => ['despesas' => ['wallet2', 'Despesas'], 'fluxo' => ['cash-stack', 'Fluxo de caixa'], 'relatorios' => ['bar-chart-line', 'Relatórios'], 'metas' => ['bullseye', 'Metas de vendas']],
+        'Financeiro' => ['despesas' => ['wallet2', 'Despesas'], 'fluxo' => ['cash-stack', 'Fluxo de caixa'], 'transacoes' => ['arrow-left-right', 'Transações'], 'relatorios' => ['bar-chart-line', 'Relatórios'], 'metas' => ['bullseye', 'Metas de vendas']],
         'Sistema' => ['configuracoes' => ['gear', 'Configurações']],
     ];
 }

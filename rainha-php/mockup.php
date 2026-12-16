@@ -86,6 +86,11 @@ page_start('Mockup 3D', 'mockup');
           <div class="input-group"><select class="form-select" id="mkPedArte"><option value="">Escolha o pedido…</option></select><button type="button" class="btn btn-outline-primary" id="mkUsarPed">Usar</button></div>
         </div>
         <div id="mkArteCtl" class="mt-3" hidden>
+          <div id="mkAreaBox" class="mb-3" hidden>
+            <label class="mk-lb">Onde vai a arte</label>
+            <div class="mk-seg" data-seg="arte.area"><button type="button" data-v="frente"><i class="bi bi-cup-hot" aria-hidden="true"></i> Só na frente</button><button type="button" data-v="volta"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Volta inteira</button></div>
+            <div class="small text-muted mt-1" id="mkAreaDica">Volta inteira: como o papel de sublimação, a arte dá a volta na caneca e fica só um espaço em volta da alça.</div>
+          </div>
           <label class="mk-lb">Como encaixar</label>
           <div class="mk-seg mb-2" data-seg="arte.ajuste"><button type="button" data-v="preencher">Preencher</button><button type="button" data-v="ajustar">Ajustar</button><button type="button" data-v="repetir">Repetir</button></div>
           <div class="mk-rg"><label for="mkEsc">Tamanho</label><input type="range" id="mkEsc" min="10" max="400" step="1" data-k="arte.escala"><output></output></div>

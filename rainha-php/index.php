@@ -38,7 +38,7 @@ try {
     try { $q = $pdo->prepare("SELECT g.data_pagamento d, SUM(g.valor) t FROM pedido_pagamentos g WHERE g.estornado = 0 AND g.data_pagamento >= ? GROUP BY g.data_pagamento"); $q->execute([$ini7]); }
     catch (Throwable) { $q = $pdo->prepare('SELECT data_pagamento d, SUM(valor) t FROM pedido_pagamentos WHERE data_pagamento >= ? GROUP BY data_pagamento'); $q->execute([$ini7]); }
     foreach ($q as $r) if (isset($dias[$r['d']])) $dias[$r['d']]['e'] += (float)$r['t'];
-    $q = $pdo->prepare('SELECT v.data_venda d, SUM(v.total) t FROM vendas v LEFT JOIN pedidos po ON po.venda_id = v.id WHERE po.id IS NULL AND v.data_venda >= ? GROUP BY v.data_venda'); $q->execute([$ini7]);
+    $q = $pdo->prepare('SELECT v.data_venda d, SUM(v.total) t FROM vendas v WHERE v.pedido_id IS NULL AND v.data_venda >= ? GROUP BY v.data_venda'); $q->execute([$ini7]);
     foreach ($q as $r) if (isset($dias[$r['d']])) $dias[$r['d']]['e'] += (float)$r['t'];
     $q = $pdo->prepare('SELECT data_despesa d, SUM(valor) t FROM despesas WHERE data_despesa >= ? GROUP BY data_despesa'); $q->execute([$ini7]);
     foreach ($q as $r) if (isset($dias[$r['d']])) $dias[$r['d']]['s'] += (float)$r['t'];
@@ -50,7 +50,7 @@ $top = [];
 try {
     $q = $pdo->prepare("SELECT i.descricao n, SUM(i.quantidade) q FROM pedido_itens i JOIN pedidos p ON p.id = i.pedido_id WHERE p.status <> 'Cancelado' AND p.criado_em >= ? GROUP BY i.descricao"); $q->execute([date('Y-m-01')]);
     foreach ($q as $r) $top[$r['n']] = ($top[$r['n']] ?? 0) + (int)$r['q'];
-    $q = $pdo->prepare('SELECT i.produto_nome n, SUM(i.quantidade) q FROM venda_itens i JOIN vendas v ON v.id = i.venda_id LEFT JOIN pedidos po ON po.venda_id = v.id WHERE po.id IS NULL AND v.data_venda >= ? GROUP BY i.produto_nome'); $q->execute([date('Y-m-01')]);
+    $q = $pdo->prepare('SELECT i.produto_nome n, SUM(i.quantidade) q FROM venda_itens i JOIN vendas v ON v.id = i.venda_id WHERE v.pedido_id IS NULL AND v.data_venda >= ? GROUP BY i.produto_nome'); $q->execute([date('Y-m-01')]);
     foreach ($q as $r) $top[$r['n']] = ($top[$r['n']] ?? 0) + (int)$r['q'];
 } catch (Throwable) {}
 arsort($top); $top = array_slice($top, 0, 5, true);

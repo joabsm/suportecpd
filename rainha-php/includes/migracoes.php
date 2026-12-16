@@ -161,6 +161,16 @@ function lista_migracoes(): array {
             if (!mg_tem_tabela($pdo, 'pedido_baixas')) $pdo->exec("CREATE TABLE pedido_baixas (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, descricao VARCHAR(250) NULL, valor DECIMAL(10,2) NOT NULL DEFAULT 0, pago DECIMAL(10,2) NOT NULL DEFAULT 0, devolvido TINYINT(1) NOT NULL DEFAULT 0, motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado', quem VARCHAR(10) NULL, obs VARCHAR(300) NULL, data DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_baixa_pedido (pedido_id), KEY idx_baixa_data (data)) ENGINE=InnoDB");
             if (!mg_tem_coluna($pdo, 'produtos', 'categoria')) $pdo->exec('ALTER TABLE produtos ADD COLUMN categoria VARCHAR(40) NULL');
         }],
+        '2026-12-22_vendas_pedido' => ['Venda guarda de qual pedido veio (as vendas feitas à mão sempre entram no Fluxo de caixa)', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'vendas', 'pedido_id')) $pdo->exec('ALTER TABLE vendas ADD COLUMN pedido_id INT NULL, ADD KEY idx_venda_pedido (pedido_id)');
+            // liga só quando a venda é mesmo a do pedido entregue (itens iguais); um número reaproveitado não engana
+            $pdo->exec("UPDATE vendas v JOIN pedidos p ON p.venda_id = v.id SET v.pedido_id = p.id
+                WHERE v.pedido_id IS NULL AND p.status = 'Entregue'
+                  AND EXISTS (SELECT 1 FROM venda_itens vi WHERE vi.venda_id = v.id AND (vi.produto_nome LIKE CONCAT('Pedido #', p.id, ' %')
+                       OR EXISTS (SELECT 1 FROM pedido_itens pi WHERE pi.pedido_id = p.id AND pi.descricao = vi.produto_nome)))");
+            // pedido apontando para venda que não é dele (entrega desfeita sem limpar o vínculo): limpa
+            $pdo->exec('UPDATE pedidos p LEFT JOIN vendas v ON v.id = p.venda_id AND v.pedido_id = p.id SET p.venda_id = NULL WHERE p.venda_id IS NOT NULL AND v.id IS NULL');
+        }],
         '2026-12-21_painel_eventos' => ['Avisos com som no painel: cancelamento e arte aprovada pela cliente', function (PDO $pdo) {
             if (!mg_tem_tabela($pdo, 'painel_eventos')) $pdo->exec('CREATE TABLE painel_eventos (id INT AUTO_INCREMENT PRIMARY KEY, tipo VARCHAR(20) NOT NULL, pedido_id INT NULL, titulo VARCHAR(150) NOT NULL, texto VARCHAR(250) NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
         }],

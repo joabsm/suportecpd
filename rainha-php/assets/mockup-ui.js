@@ -129,6 +129,7 @@
       $('#mkAcabBox').hidden = def.acab.length < 2;
     }
     $$('button', ac).forEach(function (b) { b.classList.toggle('on', b.dataset.v === s.aca); });
+    $('#mkAreaBox').hidden = !def.volta;
     $('#mkTxCtl').classList.toggle('mk-off', !s.texto.ativo);
     var f = s.cena.fundo;
     $('#mkFundoCores').hidden = !(f === 'gradiente' || f === 'solido');

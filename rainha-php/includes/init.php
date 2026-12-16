@@ -12,6 +12,8 @@ try {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    // O MySQL passa a usar o mesmo fuso do sistema: datas gravadas pelo banco (criado em) e pelo PHP (pago em) ficam iguais.
+    try { $pdo->exec("SET time_zone = '" . date('P') . "'"); } catch (Throwable) {}
 } catch (PDOException $x) {
     http_response_code(500);
     exit('Não foi possível conectar ao banco de dados. Verifique o config.php.');

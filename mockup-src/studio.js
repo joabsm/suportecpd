@@ -27,9 +27,10 @@ const PROPORCOES = { '1:1': [1, 1], '4:5': [4, 5], '3:2': [3, 2], '16:9': [16, 9
 
 /* ------------------------------------------------------------------ produtos */
 // Cada produto: geometria 3D + a "área de impressão" na textura (em frações da textura).
-// ang = quantos graus da volta o produto pode imprimir; ph/py = altura e posição vertical da área.
+// ang = quantos graus da volta o produto pode imprimir (arte na frente); volta = graus com a arte dando a volta, como no papel de sublimação,
+// centrada do lado oposto à alça (alca = posição da alça na textura, 0.75 = lado direito) e deixando o mesmo espaço dos dois lados dela; ph/py = altura e posição vertical da área.
 const PRODUTOS = {
-  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 150, ph: 1, py: 0, tipo: 'cilindro' },   // arte na altura toda, centrada na frente, terminando antes da alça com o mesmo espaço dos dois lados
+  caneca:   { segue: true, nome: 'Caneca 325 ml', sec: 'Alça e interior', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 150, volta: 290, alca: 0.75, ph: 1, py: 0, tipo: 'cilindro' },   // arte na altura toda, centrada na frente, terminando antes da alça com o mesmo espaço dos dois lados
   termico:  { nome: 'Copo térmico', sec: 'Tampa, base e alça', acab: ['metalico', 'jateado', 'fosco'], aca: 'jateado', corpo: '#c2336a', secCor: '#2a2a2e', ang: 230, ph: 0.72, py: 0.14, tipo: 'cilindro' },
   longdrink:{ nome: 'Copo long drink', sec: 'Detalhes', acab: ['brilhante'], aca: 'brilhante', corpo: '#ffffff', secCor: '#ffffff', ang: 190, ph: 0.74, py: 0.14, tipo: 'cilindro' },
   squeeze:  { nome: 'Garrafa squeeze', sec: 'Tampa', acab: ['brilhante', 'fosco'], aca: 'brilhante', corpo: '#ffffff', secCor: '#c2336a', ang: 230, ph: 0.74, py: 0.14, tipo: 'cilindro' },
@@ -115,7 +116,7 @@ export async function create(stage, opts = {}) {
 
   const state = {
     produto: 'caneca', corpo: '#ffffff', sec: '#ffffff', aca: 'brilhante',
-    arte: { ajuste: 'preencher', escala: 100, x: 0, y: 0, rot: 0, espelhar: false },
+    arte: { ajuste: 'preencher', escala: 100, x: 0, y: 0, rot: 0, espelhar: false, area: 'frente' },
     texto: { ativo: false, conteudo: 'Seu nome', fonte: 'Great Vibes', cor: '#c2336a', contorno: '', tam: 24, x: 0, y: 0, rot: 0 },
     cena: { fundo: 'gradiente', c1: '#fdeeea', c2: '#f4c6d3', luz: 'estudio', sombra: true, prop: '1:1' },
   };
@@ -174,8 +175,19 @@ export async function create(stage, opts = {}) {
       ctx.restore();
     }
   }
+  const emVolta = P => !!(P.def.volta && state.arte.area === 'volta');
+  function desenharNaVolta(ctx, P) {   // a arte que passa da emenda da textura continua do outro lado
+    const r = retanguloImpressao(P);
+    desenharCamadas(ctx, r);
+    if (r[0] < 0) desenharCamadas(ctx, [r[0] + P.W, r[1], r[2], r[3]]);
+    if (r[0] + r[2] > P.W) desenharCamadas(ctx, [r[0] - P.W, r[1], r[2], r[3]]);
+  }
   function retanguloImpressao(P) {   // em pixels da textura
     if (P.def.tipo === 'cilindro') {
+      if (emVolta(P)) {   // pode começar antes da borda da textura: quem desenha repete a arte uma volta à direita
+        const pw = P.def.volta / 360, centro = (P.def.alca + 0.5) % 1;
+        return [P.W * (centro - pw / 2), P.H * P.def.py, P.W * pw, P.H * P.def.ph];
+      }
       const pw = P.def.ang / 360;
       return [P.W * (0.5 - pw / 2), P.H * P.def.py, P.W * pw, P.H * P.def.ph];
     }
@@ -191,7 +203,7 @@ export async function create(stage, opts = {}) {
     } else {
       if (P.vidro) { ctx.globalAlpha = 0.16; ctx.fillStyle = state.corpo; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
       else { ctx.fillStyle = state.corpo; ctx.fillRect(0, 0, W, H); }
-      desenharCamadas(ctx, retanguloImpressao(P));
+      desenharNaVolta(ctx, P);
     }
     if (P.corpoCor) P.corpoCor.color.set(state.corpo);
     P.tex.needsUpdate = true;
@@ -635,7 +647,7 @@ export async function create(stage, opts = {}) {
     opts.aoMudar?.(clone(state));
   }
   const api = {
-    produtos: Object.fromEntries(Object.entries(PRODUTOS).map(([k, v]) => [k, { nome: v.nome, sec: v.sec, acab: v.acab, aca: v.aca, corpo: v.corpo, secCor: v.secCor, tipo: v.tipo }])),
+    produtos: Object.fromEntries(Object.entries(PRODUTOS).map(([k, v]) => [k, { nome: v.nome, sec: v.sec, acab: v.acab, aca: v.aca, corpo: v.corpo, secCor: v.secCor, tipo: v.tipo, volta: v.volta || 0 }])),
     acabamentos: Object.fromEntries(Object.entries(ACABAMENTOS).map(([k, v]) => [k, v.rotulo])),
     luzes: Object.fromEntries(Object.entries(LUZES).map(([k, v]) => [k, v.rotulo])),
     proporcoes: Object.keys(PROPORCOES),
@@ -676,8 +688,12 @@ export async function create(stage, opts = {}) {
       const P = atual, w = canvas.width = 420, h = canvas.height = Math.round(420 * P.H / P.W), c = canvas.getContext('2d');
       c.clearRect(0, 0, w, h);
       c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
-      c.drawImage(P.cv, 0, 0, w, h);
-      const [x, y, rw, rh] = retanguloImpressao(P).map((v, i) => v * (w / P.W));
+      let [x, y, rw, rh] = retanguloImpressao(P).map((v, i) => v * (w / P.W));
+      if (emVolta(P)) {   // mostra a arte inteira, como o papel de sublimação: a emenda fica na alça
+        const dx = w / 2 - (x + rw / 2);
+        c.drawImage(P.cv, dx, 0, w, h); c.drawImage(P.cv, dx - w, 0, w, h); c.drawImage(P.cv, dx + w, 0, w, h);
+        x += dx;
+      } else c.drawImage(P.cv, 0, 0, w, h);
       c.setLineDash([6, 5]); c.strokeStyle = '#c2336a'; c.lineWidth = 2; c.strokeRect(x, y, rw, rh);
     },
     proporcaoPixel: () => dimensoes(2048),

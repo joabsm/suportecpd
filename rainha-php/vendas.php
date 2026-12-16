@@ -46,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $id = (int)post('id');
             $pdo->prepare('UPDATE produtos p JOIN venda_itens i ON i.produto_id = p.id SET p.estoque = p.estoque + i.quantidade WHERE i.venda_id=?')->execute([$id]);
+            $pdo->prepare('UPDATE pedidos SET venda_id = NULL WHERE venda_id = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM vendas WHERE id=?')->execute([$id]);
             $pdo->commit();
             flash('Venda excluída e estoque devolvido.');
@@ -55,9 +56,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     go('vendas.php');
 }
-$vendas = $pdo->query("SELECT v.*, c.nome AS cliente, po.id AS pedido_id,
+$vendas = $pdo->query("SELECT v.*, c.nome AS cliente,
     (SELECT GROUP_CONCAT(CONCAT(i.quantidade,'× ',i.produto_nome) SEPARATOR ', ') FROM venda_itens i WHERE i.venda_id = v.id) AS itens
-    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id LEFT JOIN pedidos po ON po.venda_id = v.id ORDER BY v.data_venda DESC, v.id DESC LIMIT 200")->fetchAll();
+    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id ORDER BY v.data_venda DESC, v.id DESC LIMIT 200")->fetchAll();
 $produtos = $pdo->query('SELECT id, nome, estoque, valor_venda FROM produtos ORDER BY nome')->fetchAll();
 $clientes = $pdo->query('SELECT id, nome FROM clientes ORDER BY nome')->fetchAll();
 

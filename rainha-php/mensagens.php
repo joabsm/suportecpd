@@ -37,6 +37,7 @@ page_start('Mensagens', 'configuracoes');
   </div>
   <p class="form-text">Variáveis: <code>{nome}</code> <code>{pedido}</code> <code>{itens}</code> <code>{valor}</code> <code>{saldo}</code> <code>{entrega}</code> <code>{loja}</code> <code>{pix}</code> <code>{acompanhar}</code></p>
   <p class="form-text"><code>{acompanhar}</code> vira o link para a cliente acompanhar o pedido (só aparece com a loja online ligada).</p>
+  <p class="form-text"><code>{link_pagamento}</code> vira o link para a cliente pagar o que falta do pedido (Pix ou cartão, conforme Minha loja). Na cobrança, se o texto não tiver o link, ele vai no final mesmo assim.</p>
   <?php foreach ($modelos as $k => $m): ?>
     <div class="mb-3"><label class="form-label" for="m_<?= $k ?>"><?= e($m['titulo']) ?></label><textarea class="form-control" id="m_<?= $k ?>" name="msg_<?= $k ?>" rows="3"><?= e($m['texto']) ?></textarea></div>
   <?php endforeach; ?>

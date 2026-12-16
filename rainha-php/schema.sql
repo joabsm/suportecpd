@@ -77,8 +77,10 @@ CREATE TABLE vendas (
   forma_pagamento VARCHAR(30) NOT NULL,
   total DECIMAL(10,2) NOT NULL DEFAULT 0,
   custo_total DECIMAL(10,2) NOT NULL DEFAULT 0,
+  pedido_id INT NULL,             -- venda gerada pela entrega de um pedido (não entra de novo no Fluxo: o dinheiro veio pelos pagamentos)
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX (data_venda),
+  KEY idx_venda_pedido (pedido_id),
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 

@@ -89,8 +89,8 @@ function entregar(PDO $pdo, array $o): string {
     $f->execute([$o['id']]);
     $formas = $f->fetchAll(PDO::FETCH_COLUMN);
     $forma = count($formas) > 1 ? 'Misto' : ($formas[0] ?? 'A receber');
-    $pdo->prepare('INSERT INTO vendas (cliente_id, data_venda, forma_pagamento, total, custo_total) VALUES (?,?,?,?,?)')
-        ->execute([$o['cliente_id'], date('Y-m-d'), $forma, $o['valor'], round($custoTotal, 2)]);
+    $pdo->prepare('INSERT INTO vendas (cliente_id, data_venda, forma_pagamento, total, custo_total, pedido_id) VALUES (?,?,?,?,?,?)')
+        ->execute([$o['cliente_id'], date('Y-m-d'), $forma, $o['valor'], round($custoTotal, 2), $o['id']]);
     $vid = (int)$pdo->lastInsertId();
     $ins = $pdo->prepare('INSERT INTO venda_itens (venda_id, produto_id, produto_nome, quantidade, valor_unit, custo_unit) VALUES (?,?,?,?,?,?)');
     foreach ($linhas as [$pid, $nomeI, $q, $unit, $cu]) $ins->execute([$vid, $pid, $nomeI, $q, round($unit, 2), round($cu, 2)]);
@@ -102,6 +102,7 @@ function desfazer_entrega(PDO $pdo, array $o): string {
     if ($o['venda_id']) {
         $pdo->prepare('UPDATE produtos p JOIN venda_itens i ON i.produto_id = p.id SET p.estoque = p.estoque + i.quantidade WHERE i.venda_id=?')->execute([$o['venda_id']]);
         $pdo->prepare('DELETE FROM vendas WHERE id=?')->execute([$o['venda_id']]);
+        $pdo->prepare('UPDATE pedidos SET venda_id = NULL WHERE id = ?')->execute([$o['id']]);   // não depende do vínculo do banco: um número reaproveitado não esconde venda manual
     }
     return 'Entrega desfeita: a venda foi removida e o estoque devolvido.';
 }
@@ -337,7 +338,8 @@ function vars_msg(array $o, array $its, float $saldo, array $cfgw, bool $lojaOn)
     return ['nome' => explode(' ', trim($o['cliente_nome']))[0], 'pedido' => $o['id'],
         'itens' => mb_substr($its ? implode(', ', array_map(fn($i) => $i['quantidade'] . '× ' . $i['descricao'], $its)) : trim((string)preg_replace('/\s+/', ' ', (string)$o['descricao'])), 0, 200) ?: 'seu pedido',
         'valor' => brl($o['valor']), 'saldo' => brl($saldo), 'entrega' => $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar',
-        'loja' => $cfgw['loja'], 'pix' => $cfgw['pix'], 'acompanhar' => loja_frase_acompanhar((int)$o['id'], $lojaOn)];
+        'loja' => $cfgw['loja'], 'pix' => $cfgw['pix'], 'acompanhar' => loja_frase_acompanhar((int)$o['id'], $lojaOn),
+        'link_pagamento' => $saldo > 0.009 ? pagar_url($GLOBALS['pdo'], (int)$o['id']) : ''];
 }
 // Logo depois de mudar o status: oferece avisar o cliente no WhatsApp (1 toque)
 $aviso = null;
@@ -486,12 +488,34 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
       <?php endif; ?>
       <div class="acoes-mini">
         <?php $vars = vars_msg($o, $its, $saldo, $cfgw, $lojaOn); ?>
+        <?php
+          $tel = (string)$o['telefone']; $nomeC = explode(' ', trim($o['cliente_nome']))[0];
+          $msgCobr = msg_render($modelos['cobranca']['texto'], $vars);
+          if ($saldo > 0.009 && !str_contains($msgCobr, $vars['link_pagamento'])) $msgCobr .= "\nPara pagar: " . $vars['link_pagamento'];   // modelo personalizado sem o link: o link vai mesmo assim
+          $kSt = AVISO_STATUS[$o['status']] ?? null;
+          $nArteEnv = count(array_filter($provas[$o['id']] ?? [], fn($x) => $x['status'] === 'Enviada'));
+          $outros = array_diff($o['status'] === 'Entregue' ? ['agradecimento'] : ['confirmacao', 'producao', 'pronto', 'retirada', 'saiu', 'entrega', 'agradecimento'], [$kSt]);
+        ?>
         <div class="dropdown">
-          <button class="btn-mini" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
-          <ul class="dropdown-menu">
-            <?php foreach ($o['status'] === 'Entregue' ? ['agradecimento', 'cobranca'] : ['confirmacao', 'arte', 'producao', 'pronto', 'retirada', 'saiu', 'entrega', 'cobranca'] as $k): if ($k === 'cobranca' && $saldo <= 0) continue; ?>
-              <li><a class="dropdown-item py-2" href="<?= e(wa_link($o['telefone'], msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li>
-            <?php endforeach; ?>
+          <button class="btn-mini" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Enviar mensagem de WhatsApp para <?= e($o['cliente_nome']) ?>"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+          <ul class="dropdown-menu wa-menu">
+            <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, 'Olá, ' . $nomeC . '! ')) ?>" target="_blank" rel="noopener"><span class="wa-ico verde"><i class="bi bi-chat-dots" aria-hidden="true"></i></span><span><b>Enviar mensagem</b><small>Conversa com <?= e($nomeC) ?></small></span></a></li>
+            <?php if ($saldo > 0.009): ?>
+            <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, $msgCobr)) ?>" target="_blank" rel="noopener"><span class="wa-ico rosa"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i></span><span><b>Cobrar pagamento</b><small>Falta <?= brl($saldo) ?> · vai com o link para pagar</small></span></a></li>
+            <?php endif; ?>
+            <?php if ($kSt): ?>
+            <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, msg_render($modelos[$kSt]['texto'], $vars))) ?>" target="_blank" rel="noopener"><span class="wa-ico ouro"><i class="bi bi-box-seam" aria-hidden="true"></i></span><span><b>Avisar o status</b><small>Agora: <?= e($o['status']) ?></small></span></a></li>
+            <?php endif; ?>
+            <?php if ($nArteEnv): ?>
+            <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, msg_render($modelos['arte']['texto'], $vars))) ?>" target="_blank" rel="noopener"><span class="wa-ico azul"><i class="bi bi-palette" aria-hidden="true"></i></span><span><b>Pedir aprovação da arte</b><small><?= $nArteEnv > 1 ? $nArteEnv . ' artes aguardando' : '1 arte aguardando' ?></small></span></a></li>
+            <?php endif; ?>
+            <?php if ($outros): ?>
+            <li><hr class="dropdown-divider"></li>
+            <li><h6 class="dropdown-header">Outras mensagens</h6></li>
+            <?php foreach ($outros as $k): ?><li><a class="dropdown-item small py-1" href="<?= e(wa_link($tel, msg_render($modelos[$k]['texto'], $vars))) ?>" target="_blank" rel="noopener"><?= e($modelos[$k]['titulo']) ?></a></li><?php endforeach; ?>
+            <?php endif; ?>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item small py-1 text-secondary" href="mensagens.php"><i class="bi bi-pencil" aria-hidden="true"></i> Editar os textos das mensagens</a></li>
           </ul>
         </div>
         <button class="btn-mini btn-ver" aria-label="Ver ou editar o pedido nº <?= (int)$o['id'] ?> de <?= e($o['cliente_nome']) ?>" data-bs-toggle="modal" data-bs-target="#mPed" data-json="<?= js($o + ['itens' => $itensPorPedido[$o['id']] ?? [], 'subtotal' => round($o['valor'] + $o['desconto'], 2), 'desconto_valor' => $o['desconto'] > 0 ? $o['desconto'] : '', 'desconto_tipo' => 'R$', 'pago' => round((float)$o['pago'], 2), 'cancelavel' => pedido_cancelavel($o) && !$pend, 'link_pagar' => $o['valor'] - $o['pago'] > 0.009 ? pagar_url($pdo, (int)$o['id']) : '', 'provas' => array_map(fn($x) => ['id' => (int)$x['id'], 'rotulo' => (string)$x['rotulo'], 'visao' => $x['visao'], 'status' => $x['status'], 'v' => substr($x['arquivo'], 0, 8), 'mockup' => (int)$x['mockup_id']], $provas[$o['id']] ?? [])]) ?>"><i class="bi bi-eye" aria-hidden="true"></i> Ver/editar</button>
