@@ -161,6 +161,9 @@ function lista_migracoes(): array {
             if (!mg_tem_tabela($pdo, 'pedido_baixas')) $pdo->exec("CREATE TABLE pedido_baixas (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, descricao VARCHAR(250) NULL, valor DECIMAL(10,2) NOT NULL DEFAULT 0, pago DECIMAL(10,2) NOT NULL DEFAULT 0, devolvido TINYINT(1) NOT NULL DEFAULT 0, motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado', quem VARCHAR(10) NULL, obs VARCHAR(300) NULL, data DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_baixa_pedido (pedido_id), KEY idx_baixa_data (data)) ENGINE=InnoDB");
             if (!mg_tem_coluna($pdo, 'produtos', 'categoria')) $pdo->exec('ALTER TABLE produtos ADD COLUMN categoria VARCHAR(40) NULL');
         }],
+        '2026-12-23_pedido_excluido' => ['Pedido entregue pode ser excluído sem apagar a venda, o caixa e o estoque (fica guardado para ver os detalhes)', function (PDO $pdo) {
+            if (!mg_tem_coluna($pdo, 'pedidos', 'excluido_em')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN excluido_em DATETIME NULL, ADD KEY idx_pedido_excluido (excluido_em)');
+        }],
         '2026-12-22_vendas_pedido' => ['Venda guarda de qual pedido veio (as vendas feitas à mão sempre entram no Fluxo de caixa)', function (PDO $pdo) {
             if (!mg_tem_coluna($pdo, 'vendas', 'pedido_id')) $pdo->exec('ALTER TABLE vendas ADD COLUMN pedido_id INT NULL, ADD KEY idx_venda_pedido (pedido_id)');
             // liga só quando a venda é mesmo a do pedido entregue (itens iguais); um número reaproveitado não engana

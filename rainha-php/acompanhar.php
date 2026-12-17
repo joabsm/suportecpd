@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
         } else {
             $s = $pdo->prepare("SELECT p.id, p.cliente_nome, p.status, p.valor, p.desconto, p.data_entrega, p.criado_em, p.telefone_contato, p.entrega_tipo, p.arte_arquivo, p.arte_status, p.arte_visao, p.pgto_forma, p.pgto_status, p.email_contato, p.conta_id, p.cancel_pedido_em, p.cancel_motivo, p.cancel_resposta, p.cancelado_em, p.cancelado_por, c.telefone AS tel_cliente,
                 COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
-                FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id WHERE p.id = ?");
+                FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id WHERE p.id = ? AND p.excluido_em IS NULL");
             $s->execute([$numero]);
             $r = $s->fetch();
             $donoConta = $r && $conta && (int)$r['conta_id'] === (int)$conta['id'];

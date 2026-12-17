@@ -561,3 +561,19 @@ body.adm-pedidos .adm-conteudo{max-width:none}
 @media (max-width:575.98px){.tx-item>summary{flex-wrap:wrap;gap:10px}.tx-valor{flex-direction:row;align-items:center;gap:8px;width:100%;justify-content:space-between;padding-left:52px}.tx-seta{display:none}}
 .tx-filtros .chips{display:flex;gap:8px;flex-wrap:wrap}
 a.chip{text-decoration:none}
+/* Pedido excluído e detalhes do pedido */
+.selo-excl,.badge.selo-excl{background:#3d3550;color:#fff}
+.det-h{font-size:.82rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:800;margin:18px 0 8px}
+.det-selos{display:flex;flex-wrap:wrap;gap:6px}
+.det-itens{list-style:none;padding:0;margin:0 0 6px;border:1px solid #f3e3d8;border-radius:12px;overflow:hidden}
+.det-itens li{display:flex;justify-content:space-between;gap:12px;padding:9px 12px;border-bottom:1px solid #f6ebe3;font-weight:600}
+.det-itens li:last-child{border-bottom:0}.det-itens b{white-space:nowrap;color:var(--marinho)}
+.det-tot{background:#fff8f3;border-radius:12px;padding:8px 12px;margin-top:8px}
+.det-tot>div{display:flex;justify-content:space-between;padding:3px 0;font-weight:600}.det-tot .forte{font-weight:800;font-size:1.05rem;color:var(--marinho)}
+.det-artes{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.det-artes a{display:flex;flex-direction:column;gap:4px;text-decoration:none;color:var(--marinho);font-size:.8rem;font-weight:700}
+.det-artes img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;border:1px solid #f3e3d8;background:#fff}
+.btn-det{margin-left:6px;vertical-align:middle}
+@media print{.btn-det,[data-detalhe]{display:none!important}}
+.det-selos .selo-status{background:#e0e7ff;color:#3730a3}
+@media (max-width:767.98px){.fx-desc{text-align:right;min-width:0;flex:1}.fx-desc .btn-det{margin:6px 0 0;display:inline-flex}}

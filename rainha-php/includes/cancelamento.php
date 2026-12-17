@@ -112,3 +112,40 @@ function baixa_registrar_exclusao(PDO $pdo, int $id): void {
             ->execute([$id, $o['cliente_nome'], cancel_resumo_itens($pdo, $id, (string)$o['descricao']), $o['valor'], $pago, 0, 'Excluído', 'Rainha', null, date('Y-m-d')]);
     } catch (Throwable) { /* tabela ainda não criada: a exclusão segue */ }
 }
+
+/**
+ * Exclui um pedido ENTREGUE (os outros só podem ser cancelados). Nada é apagado: o pedido sai das listas,
+ * mas a venda, os pagamentos no Fluxo de caixa e a baixa do estoque continuam. Se a cliente não pagou tudo,
+ * o que faltou receber fica no Fluxo como "Excluído" (não soma), para a dona saber.
+ */
+function pedido_excluir(PDO $pdo, int $id): array {
+    try {
+        $pdo->beginTransaction();
+        $s = $pdo->prepare('SELECT * FROM pedidos WHERE id = ? FOR UPDATE'); $s->execute([$id]);
+        $o = $s->fetch();
+        if (!$o || !empty($o['excluido_em'])) { $pdo->rollBack(); return ['ok' => false, 'msg' => 'Pedido não encontrado.']; }
+        if ($o['status'] !== 'Entregue') { $pdo->rollBack(); return ['ok' => false, 'msg' => 'Só pedido entregue pode ser excluído. Para os outros, use Cancelar pedido.']; }
+        $pago = pedido_pago_ativo($pdo, $id); $falta = round((float)$o['valor'] - $pago, 2);
+        $pdo->prepare('UPDATE pedidos SET excluido_em = NOW() WHERE id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM pedido_baixas WHERE pedido_id = ? AND motivo = ?')->execute([$id, 'Excluído']);
+        if ($falta > 0.009)
+            $pdo->prepare('INSERT INTO pedido_baixas (pedido_id, cliente_nome, descricao, valor, pago, devolvido, motivo, quem, obs, data) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$id, $o['cliente_nome'], cancel_resumo_itens($pdo, $id, (string)$o['descricao']), $falta, $pago, 0, 'Excluído', 'Rainha', 'Entregue sem receber tudo: faltaram ' . brl($falta) . ' de ' . brl((float)$o['valor']), date('Y-m-d')]);
+        $pdo->commit();
+        return ['ok' => true, 'msg' => $falta > 0.009
+            ? 'Pedido nº ' . $id . ' excluído. A venda e o estoque continuam; o que faltou receber (' . brl($falta) . ') ficou no Fluxo de caixa como “Excluído”, sem somar.'
+            : 'Pedido nº ' . $id . ' excluído. A venda, o dinheiro no Fluxo de caixa e o estoque continuam registrados.'];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        return ['ok' => false, 'msg' => 'Não foi possível excluir agora. Tente de novo.'];
+    }
+}
+
+/** Desfaz a exclusão: o pedido volta para a lista de Pedidos (coluna Entregues). */
+function pedido_restaurar(PDO $pdo, int $id): array {
+    $u = $pdo->prepare('UPDATE pedidos SET excluido_em = NULL WHERE id = ? AND excluido_em IS NOT NULL'); $u->execute([$id]);
+    if (!$u->rowCount()) return ['ok' => false, 'msg' => 'Este pedido não está excluído.'];
+    $pdo->prepare('DELETE FROM pedido_baixas WHERE pedido_id = ? AND motivo = ?')->execute([$id, 'Excluído']);
+    return ['ok' => true, 'msg' => 'Pedido nº ' . $id . ' voltou para Pedidos (coluna Entregues).'];
+}
+

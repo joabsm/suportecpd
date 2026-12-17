@@ -19,7 +19,7 @@ $carregar = function () use ($pdo, $id) {
 try {
     if (loja_limite_estourou($pdo, 'pagar_link', 40, 15)) { http_response_code(429); $msg = 'Muitas tentativas seguidas. Aguarde alguns minutos e abra o link de novo.'; }
     elseif ($id < 1 || !hash_equals(pagar_token($pdo, $id), $k)) { loja_limite_marcar($pdo, 'pagar_link'); http_response_code(404); $msg = 'Não encontramos este link de pagamento. Confira se ele foi copiado inteiro ou peça um novo à loja.'; }
-    elseif (!($o = $carregar())) { http_response_code(404); $msg = 'Este pedido não existe mais. Fale com a loja.'; }
+    elseif (!($o = $carregar()) || !empty($o['excluido_em'])) { $o = null; http_response_code(404); $msg = 'Este pedido não está mais disponível para pagamento. Fale com a loja.'; }
 } catch (Throwable) { http_response_code(500); $msg = 'O pagamento está indisponível no momento. Tente de novo em instantes.'; }
 
 // Consulta rápida da situação (a página pergunta sozinha enquanto o Pix está na tela)

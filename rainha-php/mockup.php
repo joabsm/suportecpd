@@ -4,7 +4,7 @@ require __DIR__ . '/includes/layout.php';
 
 // pedidos para vincular / puxar a arte (os mais recentes primeiro)
 try {
-    $pedidos = $pdo->query('SELECT id, cliente_nome, descricao, (arte_arquivo IS NOT NULL AND arte_arquivo <> "") AS tem_arte FROM pedidos ORDER BY id DESC LIMIT 150')->fetchAll();
+    $pedidos = $pdo->query('SELECT id, cliente_nome, descricao, (arte_arquivo IS NOT NULL AND arte_arquivo <> "") AS tem_arte FROM pedidos WHERE excluido_em IS NULL ORDER BY id DESC LIMIT 150')->fetchAll();
 } catch (Throwable $x) { $pedidos = []; }
 $lista = [];
 foreach ($pedidos as $p) $lista[] = ['id' => (int)$p['id'], 'rotulo' => '#' . $p['id'] . ' · ' . $p['cliente_nome'] . ($p['descricao'] ? ' — ' . mb_strimwidth((string)$p['descricao'], 0, 36, '…') : ''), 'arte' => (bool)$p['tem_arte']];

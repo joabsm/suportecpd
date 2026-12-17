@@ -151,6 +151,8 @@ CREATE TABLE pedidos (
   cancel_resposta VARCHAR(300) NULL,              -- resposta da Rainha quando recusa o pedido de cancelamento
   cancelado_em DATETIME NULL,
   cancelado_por VARCHAR(10) NULL,                 -- 'Cliente' ou 'Rainha'
+  excluido_em DATETIME NULL,                      -- pedido entregue excluído: some das listas, mas venda, caixa e estoque continuam
+  KEY idx_pedido_excluido (excluido_em),
   KEY idx_pedido_conta (conta_id),
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL,

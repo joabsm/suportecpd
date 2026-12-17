@@ -7,7 +7,7 @@ require __DIR__ . '/includes/metas.php';
 $s = $pdo->prepare('SELECT COALESCE(SUM(total),0) f, COALESCE(SUM(total-custo_total),0) l FROM vendas WHERE data_venda >= ?');
 $s->execute([date('Y-m-01')]);
 $mes = $s->fetch();
-$areceber = (float)$pdo->query('SELECT COALESCE(SUM(GREATEST(p.valor - COALESCE(g.t,0),0)),0) FROM pedidos p LEFT JOIN (SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos GROUP BY pedido_id) g ON g.pedido_id = p.id WHERE p.status <> \'Cancelado\'')->fetchColumn();
+$areceber = (float)$pdo->query('SELECT COALESCE(SUM(GREATEST(p.valor - COALESCE(g.t,0),0)),0) FROM pedidos p LEFT JOIN (SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos GROUP BY pedido_id) g ON g.pedido_id = p.id WHERE p.status <> \'Cancelado\' AND p.excluido_em IS NULL')->fetchColumn();
 $abertos = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE status NOT IN ('Entregue','Cancelado')")->fetchColumn();
 $baixo = $pdo->query('SELECT nome, estoque FROM produtos WHERE estoque <= 5 ORDER BY estoque, nome')->fetchAll();
 $entregas = $pdo->query("SELECT cliente_nome, descricao, data_entrega FROM pedidos WHERE status NOT IN ('Entregue','Cancelado') ORDER BY data_entrega IS NULL, data_entrega LIMIT 5")->fetchAll();
@@ -22,7 +22,7 @@ $cfgw = config_wa($pdo);
 $cobrar = $pdo->query("SELECT p.id, p.cliente_nome, p.status, c.telefone, p.valor - COALESCE(g.t, 0) AS saldo
     FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id
     LEFT JOIN (SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos GROUP BY pedido_id) g ON g.pedido_id = p.id
-    WHERE p.status <> 'Cancelado' AND p.valor - COALESCE(g.t, 0) > 0 ORDER BY (p.status = 'Entregue') DESC, p.data_entrega IS NULL, p.data_entrega LIMIT 6")->fetchAll();
+    WHERE p.status <> 'Cancelado' AND p.excluido_em IS NULL AND p.valor - COALESCE(g.t, 0) > 0 ORDER BY (p.status = 'Entregue') DESC, p.data_entrega IS NULL, p.data_entrega LIMIT 6")->fetchAll();
 
 try { $meta = meta_resumo($pdo, date('Y-m')); } catch (Throwable) { $meta = null; }   // tabela metas ainda não criada
 $metasCurtas = [];   // metas de hoje e da semana: só aparecem se tiverem sido definidas

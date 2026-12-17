@@ -16,7 +16,7 @@ $porCliente = count(array_filter($lista, fn($c) => $c['cancelado_por'] === 'Clie
 page_start('Pedidos cancelados', 'cancelados');
 ?>
 <div class="adm-cab">
-  <div><h1 class="mb-0">Pedidos cancelados</h1><p>Ficam guardados aqui, fora do quadro. No <a href="fluxo.php">Fluxo de caixa</a> eles aparecem só como controle: o valor não entra nas somas.</p></div>
+  <div><h1 class="mb-0">Pedidos cancelados</h1><p>Ficam guardados aqui, fora do quadro. No <a href="fluxo.php">Fluxo de caixa</a> eles aparecem como <b>Cancelado</b>: o valor não entra nas somas.</p></div>
   <div class="acoes"><a class="btn btn-outline-primary" href="pedidos.php"><i class="bi bi-clipboard-check" aria-hidden="true"></i> Voltar para Pedidos</a></div>
 </div>
 <div class="totais-linha">
@@ -41,7 +41,7 @@ page_start('Pedidos cancelados', 'cancelados');
     </div>
     <div class="acoes-avancar">
       <form method="post" action="pedidos.php" onsubmit="return confirm('Reabrir o pedido nº <?= (int)$c['id'] ?> como Novo? Os pagamentos dele voltam a contar no caixa.')"><?= csrf_field() ?><input type="hidden" name="acao" value="reabrir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><input type="hidden" name="voltar" value="cancelados.php"><button class="btn btn-outline-primary"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reabrir pedido</button></form>
-      <form method="post" action="pedidos.php" onsubmit="return confirm('Excluir de vez o pedido nº <?= (int)$c['id'] ?>? Ele continua no Fluxo de caixa só como controle. Não dá para desfazer.')"><?= csrf_field() ?><input type="hidden" name="acao" value="excluir"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><input type="hidden" name="voltar" value="cancelados.php"><button class="btn btn-outline-danger"><i class="bi bi-trash" aria-hidden="true"></i> Excluir</button></form>
+      <a class="btn btn-outline-primary" href="pedido_detalhe.php?id=<?= (int)$c['id'] ?>"><i class="bi bi-eye" aria-hidden="true"></i> Detalhes</a>
     </div>
   </article>
 <?php endforeach; ?>

@@ -281,22 +281,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($a === 'reabrir') {
         $r = pedido_reabrir($pdo, $id);
         flash($r['msg'], $r['ok'] ? 'success' : 'danger');
-    } elseif ($a === 'excluir') {
-        $q = $pdo->prepare('SELECT arte_arquivo, status FROM pedidos WHERE id=?'); $q->execute([$id]);
-        $rowEx = $q->fetch() ?: ['arte_arquivo' => null, 'status' => ''];
-        baixa_registrar_exclusao($pdo, $id);   // pedido que não foi entregue fica no Fluxo de caixa só como controle
-        provas_apagar_arquivos($pdo, $id);
-        arte_apagar($rowEx['arte_arquivo'] ?: null);
-        try { $qa = $pdo->prepare('SELECT arquivo FROM pedido_artes WHERE pedido_id=?'); $qa->execute([$id]); foreach ($qa->fetchAll(PDO::FETCH_COLUMN) as $fa) arte_apagar($fa); } catch (Throwable) {}
-        $pdo->prepare('DELETE FROM pedidos WHERE id=?')->execute([$id]);
-        flash($rowEx['status'] === 'Entregue' ? 'Pedido excluído.' : 'Pedido excluído. Ele ficou no Fluxo de caixa só como controle (não soma).');
+    } elseif ($a === 'excluir') {   // só pedido entregue; nada é apagado (venda, caixa e estoque continuam)
+        $r = pedido_excluir($pdo, $id);
+        flash($r['msg'], $r['ok'] ? 'success' : 'danger');
+    } elseif ($a === 'restaurar') {
+        $r = pedido_restaurar($pdo, $id);
+        flash($r['msg'], $r['ok'] ? 'success' : 'danger');
     }
     $volta = basename((string)post('voltar'));
     go(in_array($volta, ['cancelados.php', 'index.php'], true) ? $volta : 'pedidos.php');
 }
 $pedidos = $pdo->query('SELECT p.*, pr.nome AS produto, COALESCE(c.telefone, p.telefone_contato) AS telefone,
     COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
-    FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
+    FROM pedidos p LEFT JOIN produtos pr ON pr.id = p.produto_id LEFT JOIN clientes c ON c.id = p.cliente_id WHERE p.excluido_em IS NULL ORDER BY p.data_entrega IS NULL, p.data_entrega, p.id')->fetchAll();
 $devolvidos = [];   // valor já devolvido às clientes (pedidos cancelados)
 try { foreach ($pdo->query('SELECT pedido_id, SUM(valor) t FROM pedido_pagamentos WHERE estornado = 1 GROUP BY pedido_id') as $dv) $devolvidos[$dv['pedido_id']] = (float)$dv['t']; } catch (Throwable) {}
 $cancelPend = array_values(array_filter($pedidos, 'pedido_cancel_pendente'));
@@ -535,7 +532,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
           <?php if ($o['pago'] > 0): ?><button class="btn btn-icon" aria-label="Ver pagamentos e comprovantes de <?= e($o['cliente_nome']) ?>" title="Pagamentos e comprovantes" data-bs-toggle="modal" data-bs-target="#mPags" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'pags' => $pags[$o['id']] ?? []]) ?>"><i class="bi bi-receipt" aria-hidden="true"></i></button><?php endif; ?>
           <?php if ($saldo > 0): ?><button class="btn btn-icon" aria-label="Receber pagamento de <?= e($o['cliente_nome']) ?>" title="Receber pagamento" data-bs-toggle="modal" data-bs-target="#mPag" data-json="<?= js(['id' => $o['id'], 'valor' => number_format($saldo, 2, '.', '')]) ?>"><i class="bi bi-cash-coin" aria-hidden="true"></i></button><?php endif; ?>
           <?php if (pedido_cancelavel($o) && !$pend): ?><button class="btn btn-icon" aria-label="Cancelar pedido de <?= e($o['cliente_nome']) ?>" title="Cancelar pedido" data-bs-toggle="modal" data-bs-target="#mCancel" data-json="<?= js(['id' => $o['id'], 'motivo' => '', 'cliente' => $o['cliente_nome'], 'pago' => round((float)$o['pago'], 2)]) ?>"><i class="bi bi-x-circle" aria-hidden="true"></i></button><?php endif; ?>
-          <button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" title="Excluir" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $o['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button>
+          <?php if ($o['status'] === 'Entregue'): ?><button class="btn btn-icon" aria-label="Excluir pedido de <?= e($o['cliente_nome']) ?>" title="Excluir" data-bs-toggle="modal" data-bs-target="#mDelPed" data-json="<?= js(['id' => $o['id'], 'cliente' => $o['cliente_nome'], 'total' => round((float)$o['valor'], 2), 'pago' => round((float)$o['pago'], 2), 'falta' => round(max(0, $saldo), 2), 'tel' => strlen(so_digitos((string)$o['telefone'])) >= 8]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button><?php endif; ?>
         </span>
       </div>
     </article>
@@ -646,7 +643,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
         </div>
         <div class="d-flex flex-wrap gap-2">
           <button type="button" class="btn-mini perigo" data-acao-ped="mCancel"><i class="bi bi-x-circle" aria-hidden="true"></i> Cancelar pedido</button>
-          <button type="button" class="btn-mini perigo" data-acao-ped="mDel"><i class="bi bi-trash" aria-hidden="true"></i> Excluir pedido</button>
+          <button type="button" class="btn-mini perigo" data-acao-ped="mDelPed"><i class="bi bi-trash" aria-hidden="true"></i> Excluir pedido</button>
         </div>
       </section>
     </div>
@@ -660,7 +657,31 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
     <div class="col-6"><label class="form-label" for="gData">Data</label><input class="form-control" id="gData" name="data" type="date" value="<?= date('Y-m-d') ?>"></div>
     <div class="col-12"><label class="form-label" for="gTaxa">Taxa descontada (R$) <span class="text-secondary fw-normal">opcional</span></label><input class="form-control" id="gTaxa" name="taxa" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00"><div class="form-text">Ex.: a taxa da maquininha de cartão. Entra no controle de taxas de Minha loja → Pagamento.</div></div>
   </div>
-<?php modal_foot('Registrar pagamento'); delete_modal('Excluir pedido?'); ?>
+<?php modal_foot('Registrar pagamento'); ?>
+<div class="modal fade" id="mDelPed" tabindex="-1" aria-labelledby="mDelPedT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down"><form method="post" class="modal-content">
+  <?= csrf_field() ?><input type="hidden" name="acao" value="excluir"><input type="hidden" name="id" value="">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mDelPedT">Excluir pedido entregue?</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body">
+    <div class="del-falta" hidden>
+      <div class="alert alert-warning d-flex gap-2 mb-3" role="alert"><i class="bi bi-exclamation-triangle-fill fs-5" aria-hidden="true"></i><div><b class="del-cli"></b> ainda deve <b class="del-falta-v"></b><br><span class="small">Pago <span class="del-pago"></span> de <span class="del-total"></span>.</span></div></div>
+      <p class="mb-2"><b>Se ela ainda vai pagar</b>, não exclua: receba o pagamento ou mande a cobrança. O pedido continua em Entregues até ficar pago.</p>
+      <div class="d-flex flex-wrap gap-2 mb-3"><button type="button" class="btn btn-outline-primary btn-sm del-receber"><i class="bi bi-cash-coin" aria-hidden="true"></i> Receber pagamento</button><button type="button" class="btn btn-outline-primary btn-sm del-cobrar"><i class="bi bi-whatsapp" aria-hidden="true"></i> Cobrar no WhatsApp</button></div>
+      <p class="mb-1"><b>Se excluir mesmo assim:</b></p>
+      <ul class="small mb-0">
+        <li>a venda e a baixa do estoque continuam registradas;</li>
+        <li>o que já foi pago (<span class="del-pago"></span>) continua como entrada no Fluxo de caixa;</li>
+        <li>os <b class="del-falta-v"></b> que faltam <b>não entram</b> no caixa: ficam no Fluxo como <span class="badge text-bg-secondary">Excluído</span>, só para controle;</li>
+        <li>o link de pagamento deixa de funcionar.</li>
+      </ul>
+    </div>
+    <div class="del-pago-tudo">
+      <p class="mb-2">O pedido sai da lista de Pedidos. <b>Nada do que já aconteceu é apagado:</b></p>
+      <ul class="small mb-0"><li>a venda continua em Vendas;</li><li>o dinheiro recebido continua no Fluxo de caixa;</li><li>a baixa do estoque continua.</li></ul>
+    </div>
+    <p class="small text-secondary mt-3 mb-0"><i class="bi bi-info-circle" aria-hidden="true"></i> Os detalhes do pedido continuam no Fluxo de caixa (botão Detalhes), e de lá dá para trazê-lo de volta.</p>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button class="btn btn-danger del-ok">Excluir pedido</button></div>
+</form></div></div>
 <div class="modal fade" id="mPags" tabindex="-1" aria-labelledby="mPagsT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
   <div class="modal-header"><h2 class="modal-title fs-5" id="mPagsT">Pagamentos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
   <div class="modal-body" id="pagsLista"></div>
@@ -845,6 +866,22 @@ document.getElementById('mCancel').addEventListener('show.bs.modal', ev => {   /
   document.getElementById('cInfo').innerHTML = 'Cancelar o pedido <b>#' + d.id + '</b> de <b></b>?' + (pago > 0 ? ' Já foram pagos <b>' + fmt(pago) + '</b>.' : '');
   document.getElementById('cInfo').querySelectorAll('b')[1].textContent = d.cliente;
   grp.hidden = pago <= 0; grp.querySelectorAll('input').forEach(i => { i.required = pago > 0; i.checked = false; });
+});
+document.getElementById('mDelPed').addEventListener('show.bs.modal', ev => {   // excluir só o entregue: avisa se a cliente ainda deve
+  const m = ev.target, d = JSON.parse(ev.relatedTarget.dataset.json), falta = +d.falta || 0, deve = falta > 0.009;
+  m.querySelector('[name=id]').value = d.id;
+  m.querySelector('#mDelPedT').textContent = 'Excluir o pedido nº ' + d.id + '?';
+  m.querySelector('.del-falta').hidden = !deve; m.querySelector('.del-pago-tudo').hidden = deve;
+  m.querySelector('.del-cli').textContent = String(d.cliente || 'A cliente').split(' ')[0];
+  m.querySelectorAll('.del-falta-v').forEach(x => x.textContent = fmt(falta));
+  m.querySelectorAll('.del-pago').forEach(x => x.textContent = fmt(+d.pago || 0));
+  m.querySelector('.del-total').textContent = fmt(+d.total || 0);
+  m.querySelector('.del-ok').textContent = deve ? 'Excluir mesmo assim' : 'Excluir pedido';
+  const card = document.getElementById('ped-' + d.id), rec = card && card.querySelector('[data-bs-target="#mPag"]'), cob = card && card.querySelector('.wa-op .wa-ico.rosa');
+  const bRec = m.querySelector('.del-receber'), bCob = m.querySelector('.del-cobrar');
+  bRec.hidden = !rec; bCob.hidden = !cob;
+  bRec.onclick = () => { bootstrap.Modal.getInstance(m).hide(); m.addEventListener('hidden.bs.modal', () => rec.click(), {once: true}); };
+  bCob.onclick = () => { window.open(cob.closest('a').href, '_blank', 'noopener'); };
 });
 document.getElementById('mPags').addEventListener('show.bs.modal', ev => {
   const d = JSON.parse(ev.relatedTarget.dataset.json), box = document.getElementById('pagsLista');

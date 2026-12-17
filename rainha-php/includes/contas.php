@@ -118,7 +118,7 @@ function conta_login(PDO $pdo, string $ident, string $senha): array {
 /** Pedidos da conta (mais novos primeiro). */
 function conta_pedidos(PDO $pdo, int $conta, int $max = 30): array {
     $q = $pdo->prepare('SELECT p.id, p.status, p.valor, p.criado_em, COALESCE((SELECT SUM(g.valor) FROM pedido_pagamentos g WHERE g.pedido_id = p.id), 0) AS pago
-        FROM pedidos p WHERE p.conta_id = ? ORDER BY p.id DESC LIMIT ' . (int)$max);
+        FROM pedidos p WHERE p.conta_id = ? AND p.excluido_em IS NULL ORDER BY p.id DESC LIMIT ' . (int)$max);
     $q->execute([$conta]);
     return $q->fetchAll();
 }

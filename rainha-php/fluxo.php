@@ -14,25 +14,25 @@ $p = in_array($_GET['p'] ?? '', ['mes', 'passado', '30', 'tudo'], true) ? $_GET[
 // Entradas: vendas diretas + pagamentos de pedidos. Saídas: despesas.
 // (A venda gerada por um pedido não entra de novo: o dinheiro já veio pelos pagamentos do pedido.)
 // Pagamentos devolvidos (pedido cancelado) não entram. Pedidos cancelados/excluídos sem entrega aparecem como "Controle": listados, mas nunca somados.
-$base = "SELECT v.data_venda AS dia, 'E' AS tipo, CONCAT('Venda #', v.id, IF(c.nome IS NULL, '', CONCAT(' – ', c.nome))) AS descr, v.forma_pagamento AS forma, v.total AS valor, v.id AS ordem, NULL AS pago, NULL AS devolvido, NULL AS quem, NULL AS obs
+$base = "SELECT v.data_venda AS dia, 'E' AS tipo, CONCAT('Venda #', v.id, IF(c.nome IS NULL, '', CONCAT(' – ', c.nome))) AS descr, v.forma_pagamento AS forma, v.total AS valor, v.id AS ordem, NULL AS pago, NULL AS devolvido, NULL AS quem, NULL AS obs, NULL AS pid
       FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.pedido_id IS NULL
     UNION ALL
-    SELECT g.data_pagamento, 'E', CONCAT('Pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.valor, g.id, NULL, NULL, NULL, NULL
+    SELECT g.data_pagamento, 'E', CONCAT('Pedido #', g.pedido_id, ' – ', p.cliente_nome, IF(p.excluido_em IS NULL, '', ' (pedido excluído)')), g.forma, g.valor, g.id, NULL, NULL, NULL, NULL, g.pedido_id
       FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0
     UNION ALL
-    SELECT d.data_despesa, 'S', CONCAT(d.categoria, ': ', d.descricao), d.forma, d.valor, d.id, NULL, NULL, NULL, NULL FROM despesas d";
+    SELECT d.data_despesa, 'S', CONCAT(d.categoria, ': ', d.descricao), d.forma, d.valor, d.id, NULL, NULL, NULL, NULL, NULL FROM despesas d";
 $ctrl = "
     UNION ALL
-    SELECT b.data, 'C', CONCAT(b.motivo, ': pedido', IF(b.pedido_id IS NULL, '', CONCAT(' #', b.pedido_id)), ' – ', b.cliente_nome, IF(b.descricao IS NULL OR b.descricao = '', '', CONCAT(' (', b.descricao, ')'))), '', b.valor, b.id, b.pago, b.devolvido, b.quem, b.obs FROM pedido_baixas b";
+    SELECT b.data, 'C', CONCAT('Pedido', IF(b.pedido_id IS NULL, '', CONCAT(' #', b.pedido_id)), ' – ', b.cliente_nome, IF(b.descricao IS NULL OR b.descricao = '', '', CONCAT(' (', b.descricao, ')'))), b.motivo, b.valor, b.id, b.pago, b.devolvido, b.quem, b.obs, b.pedido_id FROM pedido_baixas b";
 // Taxas dos pagamentos (Mercado Pago, maquininha) como saída, se ligado em Minha loja; o acréscimo pago pela cliente no cartão entra como entrada
 $taxasFluxo = config_get($pdo, 'taxas_fluxo', '1') === '1';
 $txs = "
     UNION ALL
-    SELECT g.data_pagamento, 'E', CONCAT('Acréscimo do cartão – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.acrescimo, g.id, NULL, NULL, NULL, NULL
+    SELECT g.data_pagamento, 'E', CONCAT('Acréscimo do cartão – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.acrescimo, g.id, NULL, NULL, NULL, NULL, g.pedido_id
       FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0 AND g.acrescimo > 0"
     . ($taxasFluxo ? "
     UNION ALL
-    SELECT g.data_pagamento, 'S', CONCAT('Taxa', IF(g.taxa_estimada = 1, ' (estimada)', ''), ' – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.taxa, g.id, NULL, NULL, NULL, NULL
+    SELECT g.data_pagamento, 'S', CONCAT('Taxa', IF(g.taxa_estimada = 1, ' (estimada)', ''), ' – pedido #', g.pedido_id, ' – ', p.cliente_nome), g.forma, g.taxa, g.id, NULL, NULL, NULL, NULL, g.pedido_id
       FROM pedido_pagamentos g JOIN pedidos p ON p.id = g.pedido_id WHERE g.estornado = 0 AND g.taxa > 0" : '');
 try {
     $s = $pdo->prepare("SELECT * FROM ($base $txs $ctrl) m WHERE m.dia BETWEEN ? AND ? ORDER BY m.dia, m.tipo, m.ordem");
@@ -85,26 +85,47 @@ $maxG = max(1, ...array_map(fn($v) => max($v['e'], $v['s']), array_values($porDi
 </section>
 <?php endif; ?>
 <p class="text-secondary small">Entradas = vendas diretas e pagamentos recebidos de pedidos. Valores a receber de pedidos só entram quando forem pagos.</p>
-<?php if ($nCtrl): ?><p class="small mb-3"><span class="badge text-bg-secondary">Controle</span> <?= $nCtrl ?> pedido(s) cancelado(s) ou excluído(s) sem entrega neste período, somando <?= brl($vCtrl) ?> em pedidos. Eles aparecem na lista só para você ter controle e <b>não entram</b> em Entradas, Saídas nem no Saldo.</p><?php endif; ?>
+<?php if ($nCtrl): ?><p class="small mb-3"><span class="badge text-bg-secondary">Cancelado</span> <span class="badge selo-excl">Excluído</span> <?= $nCtrl ?> pedido(s) neste período, somando <?= brl($vCtrl) ?>. Aparecem na lista só para você ter controle e <b>não entram</b> em Entradas, Saídas nem no Saldo. Toque em <b>Detalhes</b> para ver o pedido completo.</p><?php endif; ?>
 <div class="tablex"><table class="table table-hover align-middle mb-0 stack">
   <thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th>Pagamento</th><th>Valor</th><th>Saldo acumulado</th></tr></thead>
   <tbody>
   <?php foreach (array_slice($mov, 0, 500) as $x): $e = $x['tipo'] === 'E'; $ct = $x['tipo'] === 'C'; ?>
     <?php if ($ct): ?>
     <tr class="text-secondary linha-controle"><td data-label="Data"><?= dt($x['dia']) ?></td>
-      <td data-label="Tipo"><span class="badge text-bg-secondary" title="Só controle: não entra nas somas">Controle</span></td>
-      <td data-label="Descrição"><?= e($x['descr']) ?><?php if ((float)$x['pago'] > 0): ?><div class="small">Pago <?= brl($x['pago']) ?> · <?= $x['devolvido'] ? 'devolvido à cliente (fora do caixa)' : 'valor mantido (continua como entrada)' ?></div><?php endif; ?><?php if ((string)$x['obs'] !== ''): ?><div class="small">Motivo: <?= e($x['obs']) ?></div><?php endif; ?></td>
+      <?php $exc = $x['forma'] === 'Excluído'; ?>
+      <td data-label="Tipo"><span class="badge <?= $exc ? 'selo-excl' : 'text-bg-secondary' ?>" title="Não entra nas somas"><?= $exc ? 'Excluído' : 'Cancelado' ?></span></td>
+      <td data-label="Descrição"><div class="fx-desc"><?= e($x['descr']) ?><?php if ((float)$x['pago'] > 0): ?><div class="small">Pago <?= brl($x['pago']) ?> · <?= $x['devolvido'] ? 'devolvido à cliente (fora do caixa)' : 'valor mantido (continua como entrada)' ?></div><?php endif; ?><?php if ((string)$x['obs'] !== ''): ?><div class="small"><?= $exc ? '' : 'Motivo: ' ?><?= e($x['obs']) ?></div><?php endif; ?>
+        <button type="button" class="btn-mini mt-1" data-detalhe="<?= $x['pid'] ? 'id=' . (int)$x['pid'] : 'baixa=' . (int)$x['ordem'] ?>"><i class="bi bi-eye" aria-hidden="true"></i> Detalhes</button></div></td>
       <td data-label="Pagamento">—</td>
-      <td data-label="Valor"><s><?= brl($x['valor']) ?></s> <small>(não soma)</small></td>
+      <td data-label="Valor"><s><?= brl($x['valor']) ?></s> <small>(<?= $exc && (float)$x['pago'] >= 0 && str_starts_with((string)$x['obs'], 'Entregue') ? 'faltou receber, ' : '' ?>não soma)</small></td>
       <td data-label="Saldo">—</td></tr>
     <?php else: ?>
     <tr><td data-label="Data"><?= dt($x['dia']) ?></td>
       <td data-label="Tipo"><span class="badge <?= $e ? 'text-bg-success' : 'text-bg-danger' ?>"><?= $e ? 'Entrada' : 'Saída' ?></span></td>
-      <td data-label="Descrição"><?= e($x['descr']) ?></td><td data-label="Pagamento"><?= e($x['forma']) ?></td>
+      <td data-label="Descrição"><div class="fx-desc"><?= e($x['descr']) ?><?php if ($x['pid']): ?> <button type="button" class="btn-mini btn-det" data-detalhe="id=<?= (int)$x['pid'] ?>" aria-label="Detalhes do pedido nº <?= (int)$x['pid'] ?>"><i class="bi bi-eye" aria-hidden="true"></i> Detalhes</button><?php endif; ?></div></td><td data-label="Pagamento"><?= e($x['forma']) ?></td>
       <td data-label="Valor"><b><?= $e ? '+ ' : '− ' ?><?= brl($x['valor']) ?></b></td>
       <td data-label="Saldo"><?= ($x['saldo'] < 0 ? '− ' : '') . brl(abs($x['saldo'])) ?></td></tr>
     <?php endif; ?>
   <?php endforeach; if (!$mov) echo '<tr><td colspan="6" class="text-secondary p-3">Nenhuma movimentação no período.</td></tr>'; ?>
   </tbody></table></div>
 <?php if (count($mov) > 500) echo '<p class="text-secondary small mt-2">Mostrando as 500 movimentações mais recentes.</p>'; ?>
+<div class="modal fade" id="mDetPed" tabindex="-1" aria-labelledby="mDetPedT" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
+  <div class="modal-header"><h2 class="modal-title fs-5" id="mDetPedT">Detalhes do pedido</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+  <div class="modal-body" aria-live="polite"></div>
+</div></div></div>
+<script>
+(() => {   // Detalhes: abre o pedido completo (também o excluído ou cancelado) sem sair do Fluxo
+  const m = document.getElementById('mDetPed'), corpo = m.querySelector('.modal-body');
+  document.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-detalhe]'); if (!b) return;
+    corpo.innerHTML = '<div class="text-center text-secondary py-5"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Carregando…</div>';
+    bootstrap.Modal.getOrCreateInstance(m).show();
+    try {
+      const r = await fetch('pedido_detalhe.php?parcial=1&' + b.dataset.detalhe, {credentials: 'same-origin'});
+      corpo.innerHTML = r.ok ? await r.text() : '<div class="alert alert-warning mb-0">Não foi possível abrir os detalhes.</div>';
+      const t = corpo.querySelector('[data-titulo]'); if (t) document.getElementById('mDetPedT').textContent = t.dataset.titulo;
+    } catch (e) { corpo.innerHTML = '<div class="alert alert-warning mb-0">Não foi possível abrir os detalhes agora.</div>'; }
+  });
+})();
+</script>
 <?php page_end();

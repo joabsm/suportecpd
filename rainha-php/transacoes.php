@@ -88,14 +88,14 @@ $busca = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 60);
 
 $lista = [];
 try {
-    $q = $pdo->prepare("SELECT x.id, 'pix' AS tipo, x.pedido_id, p.cliente_nome, x.valor AS cobrado, 0 AS acrescimo, x.status, x.mp_order AS ref, NULL AS preferencia, NULL AS detalhe,
+    $q = $pdo->prepare("SELECT x.id, 'pix' AS tipo, x.pedido_id, p.cliente_nome, p.excluido_em, x.valor AS cobrado, 0 AS acrescimo, x.status, x.mp_order AS ref, NULL AS preferencia, NULL AS detalhe,
             x.criado_em, x.pago_em, x.expira, g.id AS gid, g.mp_pagamento, g.forma, g.valor AS pago_valor, g.taxa, g.taxa_estimada, g.liquido, g.parcelas, g.liberacao, g.estornado
         FROM pedido_pix x JOIN pedidos p ON p.id = x.pedido_id LEFT JOIN pedido_pagamentos g ON g.pedido_id = x.pedido_id AND g.mp_order = x.mp_order
         WHERE DATE(x.criado_em) BETWEEN ? AND ?");
     $q->execute([$ini, $fim]); $lista = $q->fetchAll();
 } catch (Throwable) {}
 try {
-    $q = $pdo->prepare("SELECT c.id, 'cartao' AS tipo, c.pedido_id, p.cliente_nome, c.total AS cobrado, c.acrescimo, c.status, c.mp_pagamento AS ref, c.preferencia, c.detalhe,
+    $q = $pdo->prepare("SELECT c.id, 'cartao' AS tipo, c.pedido_id, p.cliente_nome, p.excluido_em, c.total AS cobrado, c.acrescimo, c.status, c.mp_pagamento AS ref, c.preferencia, c.detalhe,
             c.criado_em, c.pago_em, c.expira, g.id AS gid, g.mp_pagamento, g.forma, g.valor AS pago_valor, g.taxa, g.taxa_estimada, g.liquido, g.parcelas, g.liberacao, g.estornado
         FROM pedido_cartao c JOIN pedidos p ON p.id = c.pedido_id LEFT JOIN pedido_pagamentos g ON g.pedido_id = c.pedido_id AND g.mp_pagamento = c.mp_pagamento
         WHERE DATE(c.criado_em) BETWEEN ? AND ?");
@@ -190,7 +190,7 @@ page_start('Transações', 'transacoes');
   <details class="tx-item" role="listitem" id="tx-<?= e($did) ?>">
     <summary>
       <span class="tx-tipo <?= $ehPix ? 'pix' : 'cartao' ?>"><?= $ehPix ? '<img src="assets/pix.svg" alt="" width="20" height="20">' : '<i class="bi bi-credit-card-2-front" aria-hidden="true"></i>' ?><span class="visually-hidden"><?= $ehPix ? 'Pix' : 'Cartão' ?></span></span>
-      <span class="tx-princ"><b>Pedido nº <?= (int)$x['pedido_id'] ?> · <?= e($x['cliente_nome']) ?></b>
+      <span class="tx-princ"><b>Pedido nº <?= (int)$x['pedido_id'] ?> · <?= e($x['cliente_nome']) ?><?= $x['excluido_em'] ? ' <span class="selo selo-excl">pedido excluído</span>' : '' ?></b>
         <small><?= e($dth($x['criado_em'])) ?> · <?= $ehPix ? 'Pix' : e($x['forma'] ?: 'Cartão (Checkout Pro)') ?><?= $x['taxa'] !== null && $sk === 'paga' ? ' · taxa ' . brl($x['taxa']) . ((int)$x['taxa_estimada'] ? '*' : '') : '' ?></small></span>
       <span class="tx-valor"><b><?= brl($bruto) ?></b><span class="selo selo-<?= $scls ?>"><?= e($srot) ?></span></span>
       <i class="bi bi-chevron-down tx-seta" aria-hidden="true"></i>
@@ -213,7 +213,7 @@ page_start('Transações', 'transacoes');
         <?php if (!$ehPix): ?><div><dt>Preferência</dt><dd><code class="text-break"><?= e((string)$x['preferencia']) ?></code></dd></div><?php endif; ?>
       </dl>
       <div class="d-flex flex-wrap gap-2 mt-2">
-        <a class="btn btn-outline-primary btn-sm" href="pedidos.php#ped-<?= (int)$x['pedido_id'] ?>"><i class="bi bi-clipboard-check" aria-hidden="true"></i> Ver o pedido</a>
+        <a class="btn btn-outline-primary btn-sm" href="pedido_detalhe.php?id=<?= (int)$x['pedido_id'] ?>"><i class="bi bi-clipboard-check" aria-hidden="true"></i> Detalhes do pedido</a>
         <?php if ($x['gid']): ?><a class="btn btn-outline-primary btn-sm" href="<?= e(comprovante_url($pdo, (int)$x['gid'])) ?>" target="_blank" rel="noopener"><i class="bi bi-receipt" aria-hidden="true"></i> Comprovante</a><?php endif; ?>
         <button type="button" class="btn btn-primary btn-sm" data-consultar="<?= e($x['tipo']) ?>" data-id="<?= (int)$x['id'] ?>"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Consultar no Mercado Pago</button>
       </div>

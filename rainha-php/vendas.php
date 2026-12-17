@@ -72,7 +72,7 @@ page_start('Vendas', 'vendas');
   <thead><tr><th>Data</th><th>Cliente</th><th>Itens</th><th>Pagamento</th><th>Total</th><th><span class="visually-hidden">Ações</span></th></tr></thead>
   <tbody>
   <?php foreach ($vendas as $v): ?>
-    <tr><td data-label="Data"><?= dt($v['data_venda']) ?></td><td data-label="Cliente"><?= e($v['cliente'] ?? 'Sem cadastro') ?></td><td data-label="Itens"><?= e($v['itens']) ?><?= $v['pedido_id'] ? ' <span class="badge text-bg-light">Pedido #' . (int)$v['pedido_id'] . '</span>' : '' ?></td><td data-label="Pagamento"><?= e($v['forma_pagamento']) ?></td><td data-label="Total"><b><?= brl($v['total']) ?></b></td>
+    <tr><td data-label="Data"><?= dt($v['data_venda']) ?></td><td data-label="Cliente"><?= e($v['cliente'] ?? 'Sem cadastro') ?></td><td data-label="Itens"><?= e($v['itens']) ?><?= $v['pedido_id'] ? ' <a class="badge text-bg-light text-decoration-none" href="pedido_detalhe.php?id=' . (int)$v['pedido_id'] . '" title="Ver os detalhes do pedido">Pedido #' . (int)$v['pedido_id'] . '</a>' : '' ?></td><td data-label="Pagamento"><?= e($v['forma_pagamento']) ?></td><td data-label="Total"><b><?= brl($v['total']) ?></b></td>
       <td class="text-end ac-cell"><button class="btn btn-icon" aria-label="Excluir venda de <?= dt($v['data_venda']) ?>" data-bs-toggle="modal" data-bs-target="#mDel" data-json="<?= js(['id' => $v['id']]) ?>"><i class="bi bi-trash" aria-hidden="true"></i></button></td></tr>
   <?php endforeach; if (!$vendas) echo '<tr><td colspan="6" class="text-secondary p-3">Nenhuma venda registrada ainda.</td></tr>'; ?>
   </tbody></table></div>
