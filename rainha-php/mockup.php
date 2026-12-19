@@ -141,7 +141,7 @@ page_start('Mockup 3D', 'mockup');
           <div class="col-6"><label class="mk-lb" for="mkC1">Cor 1</label><input type="color" class="form-control form-control-color w-100" id="mkC1" data-k="cena.c1"></div>
           <div class="col-6" id="mkC2Box"><label class="mk-lb" for="mkC2">Cor 2</label><input type="color" class="form-control form-control-color w-100" id="mkC2" data-k="cena.c2"></div>
         </div>
-        <div id="mkFundoFoto" hidden class="mb-2"><button type="button" class="btn btn-outline-primary w-100" id="mkEscFoto"><i class="bi bi-image" aria-hidden="true"></i> Escolher foto do ambiente</button><input type="file" id="mkArqFoto" accept="image/png,image/jpeg,image/webp" hidden></div>
+        <div id="mkFundoFoto" hidden class="mb-2"><div class="mk-drop" id="mkEscFoto" tabindex="0" role="button" aria-label="Escolher foto do ambiente"><i class="bi bi-image fs-3" aria-hidden="true"></i><div><b>Foto do ambiente</b><div class="small text-muted">Toque aqui ou arraste a foto (mesa, estante, cozinha…).</div></div><input type="file" id="mkArqFoto" accept="image/png,image/jpeg,image/webp" hidden></div></div>
         <label class="mk-lb">Iluminação</label>
         <div class="mk-seg mb-2" data-seg="cena.luz" id="mkLuz"></div>
         <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" id="mkSombra" data-k="cena.sombra"><label class="form-check-label" for="mkSombra">Sombra no chão</label></div>

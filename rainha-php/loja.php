@@ -323,7 +323,7 @@ loja_cabecalho($ativa ? 'loja' : '');
           </div>
           <div class="mb-3">
             <label class="form-label" for="itArte">Enviar minha arte <span class="text-secondary fw-normal">(opcional)</span></label>
-            <input class="form-control" id="itArte" type="file" accept="image/jpeg,image/png,image/webp">
+            <input class="form-control" id="itArte" type="file" accept="image/jpeg,image/png,image/webp" data-zona-titulo="Arraste sua arte aqui" data-zona-lista="nao">
             <div class="form-text">Imagem JPG, PNG ou WEBP. Fotos grandes são reduzidas automaticamente.</div>
             <div class="lj-previa" id="itPrevia" hidden><img alt="Pré-visualização da arte enviada" id="itPreviaImg"><button type="button" class="btn btn-sm btn-outline-danger" id="itArteRemover"><i class="bi bi-x-lg" aria-hidden="true"></i> Remover arte</button></div>
           </div>
@@ -490,6 +490,7 @@ loja_cabecalho($ativa ? 'loja' : '');
 </main>
 <?php loja_rodape($ativa ? 'loja' : ''); ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="assets/zona.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '1') ?>"></script>
 <?php if ($ativa): ?><script src="assets/loja.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '1') ?>"></script><?php endif; ?>
 </body>
 </html>

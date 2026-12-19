@@ -591,7 +591,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
         <p class="form-text mt-0 mb-2" id="provasVazio">Nenhuma arte ainda. Um pedido pode ter várias (uma por produto, por exemplo): a cliente aprova cada uma no “Acompanhar pedido”.</p>
         <div class="row g-3">
           <div class="col-12"><label class="form-label" for="oArtes">Adicionar artes <span class="text-secondary fw-normal">(uma ou várias · JPG, PNG ou WEBP até 5 MB cada · até <?= PROVAS_MAX ?> por pedido)</span></label>
-            <input class="form-control" id="oArtes" name="artes[]" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+            <input class="form-control" id="oArtes" name="artes[]" type="file" accept="image/jpeg,image/png,image/webp" multiple data-zona-titulo="Arraste as artes aqui" data-zona-lista="nao">
             <div class="provas-novas" id="oArtesNomes"></div></div>
           <div class="col-12 col-md-6"><label class="form-label" for="oArtesSt">As artes novas</label>
             <select class="form-select" id="oArtesSt" name="artes_status"><option value="Enviada">Enviar para a cliente aprovar</option><option value="Rascunho">Guardar como rascunho (só você vê)</option></select></div>
@@ -929,8 +929,8 @@ document.getElementById('oArtes').addEventListener('change', e => {   // um camp
   const box = document.getElementById('oArtesNomes'); box.innerHTML = '';
   [...e.target.files].forEach((f, i) => {
     const d = document.createElement('div'); d.className = 'prova-nova';
-    d.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i><span class="small text-truncate"></span><label class="visually-hidden" for="anR' + i + '">Nome da arte nova ' + (i + 1) + '</label><input class="form-control form-control-sm" id="anR' + i + '" name="artes_rotulo[]" maxlength="120" placeholder="Nome (opcional, ex.: Copo do João)">';
-    d.querySelector('span').textContent = f.name; box.append(d);
+    d.innerHTML = '<img class="prova-nova-img" alt=""><span class="small text-truncate"></span><label class="visually-hidden" for="anR' + i + '">Nome da arte nova ' + (i + 1) + '</label><input class="form-control form-control-sm" id="anR' + i + '" name="artes_rotulo[]" maxlength="120" placeholder="Nome (opcional, ex.: Copo do João)">';
+    d.querySelector('span').textContent = f.name; d.querySelector('img').src = URL.createObjectURL(f); box.append(d);
   });
 });
 document.getElementById('mPed').addEventListener('show.bs.modal', ev => {

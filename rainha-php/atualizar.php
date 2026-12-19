@@ -533,6 +533,21 @@ body{background:var(--bg);color:var(--ink);font-family:'Nunito Sans',system-ui,s
 .cfg-abas{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;padding-bottom:4px;scrollbar-width:thin}
 .cfg-abas a{flex:none;display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1.5px solid #e8b7cb;border-radius:99px;background:#fff;color:var(--pri);font-weight:800;font-size:.9rem;text-decoration:none}
 .cfg-abas a.on{background:var(--pri);border-color:var(--pri);color:#fff}
+/* Área de envio de arquivo: borda tracejada, clique ou arraste */
+.up-zona{position:relative;border:2px dashed #9aa3b5;border-radius:14px;background:#f8f9fb;padding:18px 14px;text-align:center;transition:background .15s,border-color .15s;min-height:104px;display:flex;flex-direction:column;justify-content:center}
+.up-zona>input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1;font-size:0}
+.up-zona:hover,.up-zona.over{background:#fdf0f4;border-color:var(--pri,#c2185b)}
+.up-zona:focus-within{outline:3px solid rgba(194,24,91,.35);outline-offset:2px;border-color:var(--pri,#c2185b)}
+.up-corpo{display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none}
+.up-ico{font-size:1.5rem;color:var(--pri,#c2185b);line-height:1;margin-bottom:4px}
+.up-tit{font-weight:800;color:#1f2a44;font-size:.95rem}
+.up-dica{font-size:.8rem;color:#6b7280}
+.up-zona.tem{border-style:solid;border-color:#d9c3cc;background:#fff}
+.up-lista{display:flex;flex-direction:column;gap:6px;margin-top:10px;text-align:left;position:relative;z-index:0}
+.up-item{display:flex;align-items:center;gap:8px;font-size:.82rem;font-weight:600;color:#1f2a44;min-width:0}
+.up-item img{width:38px;height:38px;border-radius:8px;object-fit:cover;flex:0 0 38px;border:1px solid #eee}
+.up-item i{font-size:1.2rem;color:var(--pri,#c2185b)}
+.up-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -604,7 +619,7 @@ body{background:var(--bg);color:var(--ink);font-family:'Nunito Sans',system-ui,s
     <h2><i class="bi bi-file-earmark-zip" aria-hidden="true"></i> Enviar pacote manualmente</h2>
     <p class="muted small mb-3">Use se o computador estiver sem internet: envie o arquivo <b>rainha-vX.Y.Z.zip</b> que você recebeu. Passa pelas mesmas conferências e backups.</p>
     <form method="post" enctype="multipart/form-data" data-espera="Atualizando… não feche esta página." data-confirma="Aplicar este pacote agora?"><?= $csrf ?><input type="hidden" name="acao" value="aplicar_upload">
-      <input type="file" name="pacote" accept=".zip" class="form-control mb-2" required>
+      <div class="mb-2"><input type="file" name="pacote" accept=".zip" class="form-control" required aria-label="Pacote da atualização (.zip)" data-zona-titulo="Arraste o pacote rainha-vX.Y.Z.zip aqui"></div>
       <div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="forcar" value="1" id="forcar"><label class="form-check-label small" for="forcar">Permitir reinstalar a mesma versão ou uma mais antiga</label></div>
       <div class="d-grid d-sm-flex"><button class="btn btn-outline-secondary"><i class="bi bi-upload" aria-hidden="true"></i> Enviar e atualizar</button></div>
     </form>
@@ -655,5 +670,6 @@ document.querySelectorAll('form[data-espera],form[data-confirma]').forEach(funct
   });
 });
 </script>
+<script src="assets/zona.js?v=<?= h((string)@file_get_contents(__DIR__ . '/VERSION')) ?>"></script>
 </body>
 </html>

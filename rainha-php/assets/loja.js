@@ -108,7 +108,7 @@
     $('itFoto').innerHTML = atual.foto ? `<img src="${esc(atual.foto)}" alt="">` : `<i class="bi bi-${id ? 'gift' : 'stars'}" aria-hidden="true"></i>`;
     $('itLivreBox').hidden = !!id; $('itLivre').value = '';
     $('itQtd').value = 1; $('itObs').value = ''; $('itFrase').value = ''; $('itTema').value = ''; corAtual = ''; $('itCores').querySelectorAll('[data-cor]').forEach(x => x.setAttribute('aria-pressed', 'false'));
-    $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true;
+    $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true; if ($('itArte').zonaAtualizar) $('itArte').zonaAtualizar();
     erro($('itErro'), ''); totalItem();
     mItem.show();
   }
@@ -154,9 +154,9 @@
     try {
       arteAtual = await preparar(f);
       $('itPreviaImg').src = URL.createObjectURL(arteAtual); $('itPrevia').hidden = false;
-    } catch (e) { ev.target.value = ''; erro($('itErro'), e.message); }
+    } catch (e) { ev.target.value = ''; if (ev.target.zonaAtualizar) ev.target.zonaAtualizar(); erro($('itErro'), e.message); }
   });
-  $('itArteRemover').onclick = () => { $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true; };
+  $('itArteRemover').onclick = () => { $('itArte').value = ''; arteAtual = null; $('itPrevia').hidden = true; if ($('itArte').zonaAtualizar) $('itArte').zonaAtualizar(); };
 
   $('itAdd').onclick = () => {
     erro($('itErro'), '');

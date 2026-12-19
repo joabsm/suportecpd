@@ -92,7 +92,31 @@ page_start('Produtos', 'produtos');
   <?php endforeach; if (!$lista) echo '<tr><td colspan="8" class="text-secondary p-3">Nenhum produto encontrado.</td></tr>'; ?>
   </tbody></table></div>
 
-<?php modal_head('mProd', 'Novo produto', 'Editar produto'); ?>
+<?php modal_head('mProd', 'Novo produto', 'Editar produto', 'salvar', 'modal-lg'); ?>
+  <div class="mb-3"><div class="form-label" id="galT">Galeria de fotos <span class="text-secondary fw-normal">(clique ou arraste as imagens para cada espaço · JPG, PNG ou WEBP até 5 MB)</span></div>
+    <div class="gal" id="gal" aria-labelledby="galT">
+      <div class="gal-principal" id="galP">
+        <img id="galPImg" alt="Foto principal do produto" hidden>
+        <div class="gal-vazio" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><b>FOTO PRINCIPAL</b><span>Arraste aqui ou clique para selecionar</span></div>
+        <input id="pFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Foto principal: arraste aqui ou clique para selecionar" data-zona="nao">
+        <span class="gal-tag" id="galPTag" hidden>Principal</span>
+        <button type="button" class="gal-x" id="galPX" hidden aria-label="Tirar a foto principal"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      </div>
+      <div class="gal-extras" id="galExtras" role="list" aria-label="Mais fotos (até <?= PRODUTO_FOTOS_MAX ?>)"></div>
+    </div>
+    <input type="checkbox" class="d-none" name="foto_remover" value="1" id="galPRem" tabindex="-1" aria-hidden="true">
+    <div id="galRemovidas" hidden></div>
+    <input id="pFotosExtra" name="fotos_extra[]" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-zona="nao">
+    <input id="galAdd" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-zona="nao" tabindex="-1">
+    <div class="form-text" id="galMsg" role="status">A principal aparece na lista e na loja; as outras (até <?= PRODUTO_FOTOS_MAX ?>) aparecem no detalhe do produto (outro ângulo, em uso, outra cor).</div>
+    <div id="fotoAtual" hidden></div>
+    <div class="form-text" id="fotoAtualCred"></div>
+    <div class="mt-2">
+      <button type="button" class="btn btn-outline-primary btn-sm" id="btnFotos"><i class="bi bi-images" aria-hidden="true"></i> Buscar foto principal na internet pelo nome</button>
+      <div class="form-text" id="fotosMsg" role="status"></div>
+      <div class="row g-2 mt-1" id="fotosGrid"></div>
+      <input type="hidden" name="foto_web" id="fotoOv"><input type="hidden" name="foto_credito" id="fotoCred">
+    </div></div>
   <div class="mb-3"><label class="form-label" for="pCod">Código de barras <span class="text-secondary fw-normal">(opcional)</span></label>
     <div class="input-group">
       <input class="form-control" id="pCod" name="codigo_barras" inputmode="numeric" autocomplete="off" maxlength="30" aria-describedby="codInfo">
@@ -111,22 +135,6 @@ page_start('Produtos', 'produtos');
   </div>
   <div class="my-3"><label class="form-label" for="pDescr">Descrição curta <span class="text-secondary fw-normal">(aparece no catálogo)</span></label><input class="form-control" id="pDescr" name="descricao" maxlength="200"></div>
   <div class="mb-3"><label class="form-label" for="pDet">Detalhes na loja <span class="text-secondary fw-normal">(opcional · aparece quando o cliente clica no produto)</span></label><textarea class="form-control" id="pDet" name="detalhes" rows="4" maxlength="1500" placeholder="Ex.: Caneca de porcelana 325 ml, vai ao micro-ondas. Personalização com nome, foto ou frase. Prazo: 3 a 5 dias úteis."></textarea></div>
-  <div class="mb-3"><label class="form-label" for="pFoto">Foto <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
-    <input class="form-control" id="pFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp">
-    <div class="form-text" id="fotoAtual" hidden>Este produto já tem foto. Enviar outra substitui a atual.
-      <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="foto_remover" value="1"> Remover a foto atual</label></div>
-    <div class="form-text" id="fotoAtualCred"></div>
-    <div class="mt-2">
-      <button type="button" class="btn btn-outline-primary btn-sm" id="btnFotos"><i class="bi bi-images" aria-hidden="true"></i> Buscar fotos na internet pelo nome</button>
-      <div class="form-text" id="fotosMsg" role="status"></div>
-      <div class="row g-2 mt-1" id="fotosGrid"></div>
-      <input type="hidden" name="foto_web" id="fotoOv"><input type="hidden" name="foto_credito" id="fotoCred">
-    </div></div>
-  <div class="mb-3"><div class="form-label" id="fxT">Mais fotos <span class="text-secondary fw-normal">(opcional · aparecem na loja, no detalhe do produto · até <?= PRODUTO_FOTOS_MAX ?>)</span></div>
-    <div class="fotos-extra mb-2" id="fxLista" role="list" aria-labelledby="fxT"></div>
-    <label class="visually-hidden" for="pFotosExtra">Adicionar mais fotos</label>
-    <input class="form-control" id="pFotosExtra" name="fotos_extra[]" type="file" accept="image/jpeg,image/png,image/webp" multiple>
-    <div class="form-text">Ex.: o produto de outro ângulo, em uso, com outra cor. Dá para escolher várias de uma vez.</div></div>
   <div class="mb-3"><label class="form-label" for="pForn">Fornecedor <span class="text-secondary fw-normal">(opcional)</span></label>
     <select class="form-select" id="pForn" name="fornecedor_id"><option value="">Sem fornecedor</option><?php foreach ($fornecedores as $fo): ?><option value="<?= $fo['id'] ?>"><?= e($fo['nome']) ?></option><?php endforeach; ?></select></div>
   <div class="mb-3"><label class="form-label" for="pCateg">Categoria na loja <span class="text-secondary fw-normal">(opcional · cria os filtros da vitrine, ex.: Canecas, Copos e garrafas)</span></label><input class="form-control" id="pCateg" name="categoria" list="listaCateg" maxlength="40" autocomplete="off"><datalist id="listaCateg"><?php foreach ($categorias as $cg): ?><option value="<?= e($cg) ?>"><?php endforeach; ?></datalist></div>
@@ -134,17 +142,91 @@ page_start('Produtos', 'produtos');
 <?php modal_foot(); delete_modal('Excluir produto?'); ?>
 <script>
 document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
-  const j = ev.relatedTarget && ev.relatedTarget.dataset.json;
-  document.getElementById('fotoAtual').hidden = !(j && JSON.parse(j).foto);
-  const cred = j ? JSON.parse(j).foto_credito : '';
-  document.getElementById('fotoAtualCred').textContent = cred ? 'Crédito da foto: ' + cred : '';
-  const fx = document.getElementById('fxLista'); fx.innerHTML = '';
-  (j ? JSON.parse(j).fotos_extra || [] : []).forEach((f, i) => {
-    const d = document.createElement('div'); d.className = 'foto-extra'; d.setAttribute('role', 'listitem');
-    d.innerHTML = '<img src="arte.php?pfoto=' + f.id + '&mini=1&v=' + f.v + '" alt="Foto extra ' + (i + 1) + '"><label><input class="form-check-input mt-0" type="checkbox" name="foto_extra_remover[' + f.id + ']" value="1"> Remover</label>';
-    fx.append(d);
-  });
+  const j = ev.relatedTarget && ev.relatedTarget.dataset.json, d = j ? JSON.parse(j) : {};
+  document.getElementById('fotoAtual').hidden = !d.foto;
+  document.getElementById('fotoAtualCred').textContent = d.foto_credito ? 'Crédito da foto: ' + d.foto_credito : '';
+  RainhaGaleria.abrir(d);
 });
+// Galeria: foto principal grande + até <?= PRODUTO_FOTOS_MAX ?> extras. Mostra as fotos atuais ao editar; clique ou arraste em cada espaço.
+const RainhaGaleria = (() => {
+  const MAX = <?= PRODUTO_FOTOS_MAX ?>;
+  const gP = document.getElementById('galP'), pImg = document.getElementById('galPImg'), pInp = document.getElementById('pFoto'), pX = document.getElementById('galPX'),
+        pTag = document.getElementById('galPTag'), pRem = document.getElementById('galPRem'), ex = document.getElementById('galExtras'), add = document.getElementById('galAdd'),
+        envio = document.getElementById('pFotosExtra'), remBox = document.getElementById('galRemovidas'), msg = document.getElementById('galMsg'), msg0 = msg.textContent;
+  let atual = '', web = '', existentes = [], novas = [], urlP = '', urls = [];
+  const dt = () => { try { return new DataTransfer(); } catch (e) { return null; } };
+  function principal() {
+    if (urlP && !(pInp.files && pInp.files[0])) { URL.revokeObjectURL(urlP); urlP = ''; }
+    let src = '';
+    if (pInp.files && pInp.files[0]) { if (!urlP) urlP = URL.createObjectURL(pInp.files[0]); src = urlP; }
+    else if (web) src = web;
+    else if (atual && !pRem.checked) src = atual;
+    pImg.hidden = !src; if (src) pImg.src = src; else pImg.removeAttribute('src');
+    gP.classList.toggle('tem', !!src); pX.hidden = !src; pTag.hidden = !src;
+  }
+  function sincronizar() {   // as fotos novas vão num só campo do formulário
+    const t = dt(); if (!t) return;
+    novas.forEach(f => t.items.add(f)); envio.files = t.files;
+  }
+  function slot(cls) { const d = document.createElement('div'); d.className = 'gal-slot ' + cls; d.setAttribute('role', 'listitem'); return d; }
+  function botaoX(rot, fn) { const b = document.createElement('button'); b.type = 'button'; b.className = 'gal-x'; b.setAttribute('aria-label', rot); b.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>'; b.onclick = fn; return b; }
+  function extras() {
+    urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+    ex.replaceChildren();
+    const ativas = existentes.filter(x => !x.rem);
+    ativas.forEach((x, i) => {
+      const d = slot('tem'); const im = document.createElement('img'); im.src = 'arte.php?pfoto=' + x.id + '&mini=1&v=' + x.v; im.alt = 'Foto extra ' + (i + 1);
+      d.append(im, botaoX('Tirar a foto extra ' + (i + 1), () => { x.rem = true; desenhar(); })); ex.append(d);
+    });
+    novas.forEach((f, i) => {
+      const d = slot('tem nova'); const im = document.createElement('img'); const u = URL.createObjectURL(f); urls.push(u); im.src = u; im.alt = 'Foto nova: ' + f.name;
+      const tag = document.createElement('span'); tag.className = 'gal-tag'; tag.textContent = 'Nova';
+      d.append(im, tag, botaoX('Tirar a foto nova ' + f.name, () => { novas.splice(i, 1); desenhar(); })); ex.append(d);
+    });
+    const livres = MAX - ativas.length - novas.length;
+    for (let k = 0; k < livres; k++) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'gal-slot vazio'; b.setAttribute('role', 'listitem');
+      b.innerHTML = '<span>+ Mais fotos</span>';
+      b.setAttribute('aria-label', 'Adicionar mais fotos (' + livres + ' espaço' + (livres > 1 ? 's' : '') + ' livre' + (livres > 1 ? 's' : '') + ')');
+      b.onclick = () => add.click();
+      arrastar(b, fs => receber(fs));
+      ex.append(b);
+    }
+    remBox.replaceChildren(...existentes.filter(x => x.rem).map(x => { const c = document.createElement('input'); c.type = 'hidden'; c.name = 'foto_extra_remover[' + x.id + ']'; c.value = '1'; return c; }));
+  }
+  function desenhar() { principal(); extras(); sincronizar(); }
+  function receber(lista) {
+    const fs = [...lista].filter(f => /^image\/(jpeg|png|webp)$/.test(f.type));
+    const livres = MAX - existentes.filter(x => !x.rem).length - novas.length;
+    novas.push(...fs.slice(0, Math.max(0, livres)));
+    msg.textContent = fs.length > livres ? 'Só cabem mais ' + Math.max(0, livres) + ' foto(s): o limite é ' + MAX + ' fotos extras. As outras ficaram de fora.' : (fs.length < lista.length ? 'Alguns arquivos não são JPG, PNG ou WEBP e ficaram de fora.' : msg0);
+    desenhar();
+  }
+  function arrastar(el, fn) {
+    ['dragenter', 'dragover'].forEach(n => el.addEventListener(n, e => { e.preventDefault(); el.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(n => el.addEventListener(n, e => { e.preventDefault(); el.classList.remove('over'); }));
+    el.addEventListener('drop', e => { if (e.dataTransfer.files.length) fn(e.dataTransfer.files); });
+  }
+  add.addEventListener('change', () => { receber(add.files); add.value = ''; });
+  pInp.addEventListener('change', () => { if (pInp.files && pInp.files[0]) { pRem.checked = false; document.dispatchEvent(new Event('galeria:arquivo')); web = ''; } principal(); });
+  ['dragenter', 'dragover'].forEach(n => pInp.addEventListener(n, () => gP.classList.add('over')));
+  ['dragleave', 'drop'].forEach(n => pInp.addEventListener(n, () => gP.classList.remove('over')));
+  pX.onclick = () => {
+    if (pInp.files && pInp.files[0]) pInp.value = '';
+    else if (web) { web = ''; document.getElementById('fotoUrl').value = ''; document.dispatchEvent(new Event('galeria:arquivo')); }
+    else if (atual) pRem.checked = true;
+    principal();
+  };
+  document.addEventListener('galeria:web', e => { web = e.detail || ''; if (web) { pInp.value = ''; pRem.checked = false; } principal(); });
+  return {
+    abrir(d) {
+      web = ''; pRem.checked = false; pInp.value = ''; novas = []; msg.textContent = msg0;
+      atual = d.foto ? 'arte.php?produto=' + d.id + '&v=' + String(d.foto).slice(0, 8) : '';
+      existentes = (d.fotos_extra || []).map(x => ({id: x.id, v: x.v, rem: false}));
+      desenhar();
+    }
+  };
+})();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="assets/scanner.js"></script>
@@ -170,7 +252,7 @@ document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
         const nome = modal.querySelector('[name="nome"]'), desc = modal.querySelector('[name="descricao"]');
         if (!nome.value) nome.value = j.externo.nome;
         if (!desc.value) desc.value = j.externo.descricao;
-        if (j.externo.foto_url && document.getElementById('fotoAtual').hidden) fotoUrl.value = j.externo.foto_url;
+        if (j.externo.foto_url && document.getElementById('fotoAtual').hidden) { fotoUrl.value = j.externo.foto_url; if (!document.getElementById('pFoto').value && !document.getElementById('fotoOv').value) document.dispatchEvent(new CustomEvent('galeria:web', {detail: j.externo.foto_url})); }
         info.textContent = 'Dados preenchidos pela base ' + (j.externo.fonte || 'aberta') + '. Confira antes de salvar.' +
           (j.externo.preco_medio ? ' Preço médio de mercado: ' + money(j.externo.preco_medio) + ' (só referência).' : '') + ' Informe estoque, custo e preço de venda.';
         return;
@@ -191,6 +273,7 @@ document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
   const fotosGrid = document.getElementById('fotosGrid'), fotosMsg = document.getElementById('fotosMsg'), btnFotos = document.getElementById('btnFotos'),
         fotoOv = document.getElementById('fotoOv'), fotoCred = document.getElementById('fotoCred');
   const limparFoto = () => { fotoOv.value = ''; fotoCred.value = ''; fotosGrid.querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.classList.remove('border-primary', 'border-3'); }); };
+  document.addEventListener('galeria:arquivo', () => { if (fotoOv.value) { limparFoto(); fotosMsg.textContent = ''; } });
   btnFotos.onclick = async () => {
     const nome = modal.querySelector('[name="nome"]').value.trim();
     if (nome.length < 3) { fotosMsg.textContent = 'Digite o nome do produto primeiro.'; return; }
@@ -206,10 +289,10 @@ document.getElementById('mProd').addEventListener('show.bs.modal', ev => {
         b.onclick = () => {
           const ja = b.getAttribute('aria-pressed') === 'true';
           limparFoto();
-          if (ja) { fotosMsg.textContent = 'Nenhuma foto escolhida.'; return; }
+          if (ja) { fotosMsg.textContent = 'Nenhuma foto escolhida.'; document.dispatchEvent(new CustomEvent('galeria:web', {detail: ''})); return; }
           b.setAttribute('aria-pressed', 'true'); b.classList.add('border-primary', 'border-3');
           fotoOv.value = it.url; fotoCred.value = '';
-          document.getElementById('pFoto').value = '';   // a escolha substitui um arquivo já selecionado
+          document.dispatchEvent(new CustomEvent('galeria:web', {detail: it.thumb}));   // aparece na foto principal (e substitui um arquivo já escolhido)
           fotosMsg.textContent = 'Foto escolhida. Pela licença do Pixabay, o uso comercial é liberado e não precisa de crédito. ';
           if (it.origem) { const a = document.createElement('a'); a.href = it.origem; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver origem'; fotosMsg.append(a); }
         };

@@ -122,7 +122,7 @@ page_start('Backup', 'configuracoes');
       <h3 class="fs-5" id="hRest"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Restaurar um backup</h3>
       <p class="text-secondary small">Envie as partes .zip do backup completo ou o arquivo .sql. Este servidor aceita até <b><?= bkp_tamanho($limite) ?></b> por envio<?= $limite < 20 * 1048576 ? ': envie <b>uma parte de cada vez</b>, começando pela parte 1' : '' ?>.</p>
       <form method="post" enctype="multipart/form-data" id="fRest"><?= csrf_field() ?><input type="hidden" name="acao" value="restaurar">
-        <div class="mb-3"><label class="form-label" for="bkArq">Arquivo(s) do backup</label><input class="form-control" type="file" id="bkArq" name="arquivos[]" accept=".zip,.sql" multiple required></div>
+        <div class="mb-3"><label class="form-label" for="bkArq">Arquivo(s) do backup</label><input class="form-control" type="file" id="bkArq" name="arquivos[]" accept=".zip,.sql" multiple required data-zona-titulo="Arraste as partes do backup aqui"></div>
         <fieldset class="mb-3"><legend class="form-label fs-6">O que restaurar</legend>
           <label class="ped-op mb-2"><input type="radio" name="modo" value="tudo" checked><span><b>Dados e fotos</b><small>Troca todos os dados (clientes, pedidos, produtos, vendas, configurações e usuários) pelos do backup e copia as fotos e artes.</small></span></label>
           <label class="ped-op"><input type="radio" name="modo" value="fotos"><span><b>Só as fotos e artes</b><small>Não mexe nos dados. Só acrescenta as imagens que faltam.</small></span></label>

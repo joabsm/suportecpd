@@ -227,13 +227,14 @@
       artePedido(id, true);
     });
 
-    var foto = $('#mkArqFoto');
-    $('#mkEscFoto').addEventListener('click', function () { foto.click(); });
-    foto.addEventListener('change', function () {
-      var f = foto.files[0]; if (!f) return;
-      carregarImagem(f).then(function (r) { if (fotoUrl) URL.revokeObjectURL(fotoUrl); fotoUrl = r.url; api.fundoImagem(r.img, r.url); }).catch(function (e) { aviso(e.message, 'danger'); });
-      foto.value = '';
-    });
+    var foto = $('#mkArqFoto'), dropF = $('#mkEscFoto');
+    var usarFoto = function (f) { carregarImagem(f).then(function (r) { if (fotoUrl) URL.revokeObjectURL(fotoUrl); fotoUrl = r.url; api.fundoImagem(r.img, r.url); }).catch(function (e) { aviso(e.message, 'danger'); }); };
+    dropF.addEventListener('click', function () { foto.click(); });
+    dropF.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); foto.click(); } });
+    ['dragenter', 'dragover'].forEach(function (n) { dropF.addEventListener(n, function (e) { e.preventDefault(); dropF.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (n) { dropF.addEventListener(n, function (e) { e.preventDefault(); dropF.classList.remove('over'); }); });
+    dropF.addEventListener('drop', function (e) { var f = e.dataTransfer.files[0]; if (f) usarFoto(f); });
+    foto.addEventListener('change', function () { var f = foto.files[0]; if (f) usarFoto(f); foto.value = ''; });
   }
   function usarArquivo(f) {
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return aviso('Use uma imagem PNG, JPG ou WEBP.', 'warning');

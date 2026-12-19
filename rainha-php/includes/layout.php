@@ -197,6 +197,7 @@ function page_end(): void {
 </div>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="assets/app.js?v=<?= $v ?>"></script>
+<script src="assets/zona.js?v=<?= $v ?>"></script>
 <script src="assets/pwa.js"></script>
 <?= $GLOBALS['scripts_extra'] ?? '' ?>
 </body>
@@ -212,8 +213,8 @@ function delete_modal(string $titulo): void { ?>
   </form>
 </div></div>
 <?php }
-function modal_head(string $id, string $novo, string $editar, string $acao = 'salvar'): void { ?>
-<div class="modal fade" id="<?= $id ?>" tabindex="-1" aria-hidden="true" data-new-title="<?= e($novo) ?>" data-edit-title="<?= e($editar) ?>"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+function modal_head(string $id, string $novo, string $editar, string $acao = 'salvar', string $tamanho = ''): void { ?>
+<div class="modal fade" id="<?= $id ?>" tabindex="-1" aria-hidden="true" data-new-title="<?= e($novo) ?>" data-edit-title="<?= e($editar) ?>"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down<?= $tamanho ? ' ' . e($tamanho) : '' ?>">
   <form method="post" class="modal-content" enctype="multipart/form-data">
     <?= csrf_field() ?><input type="hidden" name="acao" value="<?= e($acao) ?>"><input type="hidden" name="id" value="">
     <div class="modal-header"><h2 class="modal-title fs-5"><?= e($novo) ?></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>

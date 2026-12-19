@@ -68,7 +68,7 @@ page_start('Clientes', 'clientes');
 <?php modal_head('mCli', 'Novo cliente', 'Editar cliente'); ?>
   <div class="mb-3"><label class="form-label" for="cNome">Nome</label><input class="form-control" id="cNome" name="nome" required></div>
   <div class="mb-3"><label class="form-label" for="cFoto">Foto de perfil <span class="text-secondary fw-normal">(opcional · JPG, PNG ou WEBP até 5 MB)</span></label>
-    <input class="form-control" id="cFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp">
+    <input class="form-control" id="cFoto" name="foto" type="file" accept="image/jpeg,image/png,image/webp" data-zona-titulo="Arraste a foto aqui">
     <div class="form-text" id="cFotoAtual" hidden>Este cliente já tem foto. Enviar outra substitui a atual.
       <label class="d-flex align-items-center gap-2 mt-1"><input class="form-check-input mt-0" type="checkbox" name="foto_remover" value="1"> Remover a foto atual</label></div></div>
   <div class="mb-3"><label class="form-label" for="cTel">Telefone / WhatsApp</label><input class="form-control" id="cTel" name="telefone" type="tel"></div>
