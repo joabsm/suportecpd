@@ -175,7 +175,7 @@ page_start('Backup', 'configuracoes');
   f.addEventListener('submit', ev => {
     const tot = [...document.getElementById('bkArq').files].reduce((s, x) => s + x.size, 0);
     if (lim > 0 && tot > lim) { ev.preventDefault(); alert('Os arquivos somam ' + (tot / 1048576).toFixed(1) + ' MB, mais que o limite deste servidor (' + (lim / 1048576).toFixed(0) + ' MB). Envie uma parte de cada vez.'); return; }
-    const b = document.getElementById('bkBtn'); setTimeout(() => { b.disabled = true; b.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Restaurando… não feche a página'; }, 0);
+    const b = document.getElementById('bkBtn'); setTimeout(() => { if (b.classList.contains('vira-prog')) return; b.disabled = true; b.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Restaurando… não feche a página'; }, 0);
   });
 })();
 </script>

@@ -1,7 +1,7 @@
 <?php
 function nav_itens(): array {
     return [
-        'Principal' => ['index' => ['house', 'Início'], 'orcamentos' => ['file-earmark-text', 'Orçamentos'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'cancelados' => ['x-circle', 'Cancelados'], 'vendas' => ['cart3', 'Vendas'], 'clientes' => ['people', 'Clientes'], 'produtos' => ['box-seam', 'Produtos'], 'scanner' => ['upc-scan', 'Scanner'], 'fornecedores' => ['truck', 'Fornecedores'], 'catalogo' => ['shop', 'Minha loja'], 'mockup' => ['badge-3d', 'Mockup 3D']],
+        'Principal' => ['index' => ['house', 'Início'], 'orcamentos' => ['file-earmark-text', 'Orçamentos'], 'pedidos' => ['clipboard-check', 'Pedidos'], 'cancelados' => ['x-circle', 'Cancelados'], 'vendas' => ['cart3', 'Vendas'], 'clientes' => ['people', 'Clientes'], 'produtos' => ['box-seam', 'Produtos'], 'scanner' => ['upc-scan', 'Scanner'], 'fornecedores' => ['truck', 'Fornecedores'], 'catalogo' => ['shop', 'Minha loja'], 'avaliacoes' => ['heart', 'Avaliações'], 'mockup' => ['badge-3d', 'Mockup 3D']],
         'Financeiro' => ['despesas' => ['wallet2', 'Despesas'], 'fluxo' => ['cash-stack', 'Fluxo de caixa'], 'transacoes' => ['arrow-left-right', 'Transações'], 'relatorios' => ['bar-chart-line', 'Relatórios'], 'metas' => ['bullseye', 'Metas de vendas']],
         'Sistema' => ['configuracoes' => ['gear', 'Configurações']],
     ];
@@ -12,6 +12,14 @@ function pedidos_site_novos(): int {
     if ($n !== null) return $n;
     global $pdo;
     try { $n = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE origem='Site' AND status='Novo'")->fetchColumn(); } catch (Throwable) { $n = 0; }
+    return $n;
+}
+/** Quantas avaliações autorizadas pela cliente esperam a aprovação da Rainha. */
+function avaliacoes_pendentes(): int {
+    static $n = null;
+    if ($n !== null) return $n;
+    global $pdo;
+    try { $n = (int)$pdo->query("SELECT COUNT(*) FROM avaliacoes WHERE status = 'Pendente'")->fetchColumn(); } catch (Throwable) { $n = 0; }
     return $n;
 }
 /** Quantos pedidos têm um pedido de cancelamento da cliente esperando a resposta da Rainha (aviso vermelho no menu). */
@@ -59,6 +67,7 @@ function adm_avisos(): array {
         foreach ($pdo->query("SELECT id, cliente_nome FROM pedidos WHERE cancel_pedido_em IS NOT NULL AND status <> 'Cancelado' ORDER BY cancel_pedido_em LIMIT 5") as $r)
             $av[] = ['ico' => 'exclamation-octagon', 'cor' => 'perigo', 'titulo' => 'Cancelamento solicitado · Pedido nº ' . $r['id'], 'texto' => $r['cliente_nome'] . ' pediu para cancelar. Aceite ou recuse.', 'href' => 'pedidos.php#ped-' . $r['id']];
     } catch (Throwable) {}
+    if (($na = avaliacoes_pendentes()) > 0) $av[] = ['ico' => 'heart', 'cor' => 'pago', 'titulo' => $na === 1 ? '1 avaliação para aprovar' : $na . ' avaliações para aprovar', 'texto' => 'Confira e publique na loja.', 'href' => 'avaliacoes.php?f=aprovar'];
     if (($n = pedidos_site_novos()) > 0) $av[] = ['ico' => 'shop', 'cor' => 'site', 'titulo' => $n === 1 ? 'Pedido novo do site' : $n . ' pedidos novos do site', 'texto' => 'Confira os detalhes e o valor com a cliente.', 'href' => 'pedidos.php?filtro=site'];
     try {
         $nb = (int)$pdo->query('SELECT COUNT(*) FROM produtos WHERE estoque <= 5')->fetchColumn();
@@ -74,11 +83,11 @@ function nav_html(string $ativo, bool $grade = false): void {
     foreach (nav_itens() as $secao => $itens) {
         if (!$grade) echo '<div class="nv-sec">' . e($secao) . '</div>';
         foreach ($itens as $f => [$ico, $txt]) {
-            $n = $f === 'pedidos' ? pedidos_site_novos() : 0;
+            $n = $f === 'pedidos' ? pedidos_site_novos() : ($f === 'avaliacoes' ? avaliacoes_pendentes() : 0);
             $nc = $f === 'pedidos' ? pedidos_cancel_pendentes() : 0;
             echo '<a class="nv" href="' . $f . '.php"' . ($f === $ativo ? ' aria-current="page"' : '') . '><i class="bi bi-' . $ico . '" aria-hidden="true"></i><span>' . $txt . '</span>'
                 . ($nc ? '<span class="nv-alerta" title="Cliente pediu cancelamento">' . $nc . '<span class="visually-hidden"> pedido(s) com cancelamento solicitado</span></span>' : '')
-                . ($n ? '<span class="nv-alerta site' . ($nc ? ' ms-1' : '') . '" title="Pedidos novos feitos pelo site">' . $n . '<span class="visually-hidden"> pedido(s) novo(s) do site</span></span>' : '') . '</a>';
+                . ($n ? '<span class="nv-alerta site' . ($nc ? ' ms-1' : '') . '" title="' . ($f === 'avaliacoes' ? 'Avaliações para aprovar' : 'Pedidos novos feitos pelo site') . '">' . $n . '<span class="visually-hidden">' . ($f === 'avaliacoes' ? ' avaliação(ões) para aprovar' : ' pedido(s) novo(s) do site') . '</span></span>' : '') . '</a>';
         }
     }
 }
@@ -155,7 +164,7 @@ function page_start(string $title, string $active): void {
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somPedido"><label class="form-check-label" for="somPedido">Pedido novo do site</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somPago"><label class="form-check-label" for="somPago">Pagamento confirmado (Pix ou cartão)</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somCancel"><label class="form-check-label" for="somCancel">Cancelamento pela cliente</label></div>
-        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somArte"><label class="form-check-label" for="somArte">Arte aprovada pela cliente</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="somArte"><label class="form-check-label" for="somArte">Arte aprovada ou avaliação nova</label></div>
         <div class="d-flex gap-2 align-items-center mt-2">
           <label class="visually-hidden" for="somTipo">Som do pedido novo</label>
           <select class="form-select form-select-sm" id="somTipo"><option value="sino">Sino (ding-dong)</option><option value="plim">Plim</option><option value="fanfarra">Fanfarra</option></select>
@@ -198,6 +207,7 @@ function page_end(): void {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="assets/app.js?v=<?= $v ?>"></script>
 <script src="assets/zona.js?v=<?= $v ?>"></script>
+<script src="assets/anima.js?v=<?= $v ?>"></script>
 <script src="assets/pwa.js"></script>
 <?= $GLOBALS['scripts_extra'] ?? '' ?>
 </body>
@@ -209,7 +219,7 @@ function delete_modal(string $titulo): void { ?>
     <?= csrf_field() ?><input type="hidden" name="acao" value="excluir"><input type="hidden" name="id" value="">
     <div class="modal-header"><h2 class="modal-title fs-5"><?= e($titulo) ?></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
     <div class="modal-body">Esta ação não pode ser desfeita.</div>
-    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-danger">Excluir</button></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-danger" data-segurar="Segure para excluir" data-segurar-feito="Excluído">Excluir</button></div>
   </form>
 </div></div>
 <?php }

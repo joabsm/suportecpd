@@ -232,7 +232,7 @@ function loja_rodape(string $ativa = ''): void {
       <?php if ($zap !== ''): ?><a href="<?= e(wa_link($zap, 'Olá! Tenho uma dúvida sobre os produtos.')) ?>" target="_blank" rel="noopener"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp</a><br><?php endif; ?>
       <?php if ($info['instagram'] !== ''): ?><a href="https://instagram.com/<?= e($info['instagram']) ?>" target="_blank" rel="noopener"><i class="bi bi-instagram" aria-hidden="true"></i> @<?= e($info['instagram']) ?></a><?php endif; ?></div>
     <div><h4>Links</h4><ul>
-      <li><a href="loja.php">Loja</a></li><li><a href="acompanhar.php">Acompanhar pedido</a></li><?php if ($contas): ?><li><a href="minha_conta.php"<?= (!$logada && $lojaOn) ? ' data-abrir-conta' : '' ?>>Minha conta</a></li><?php endif; ?></ul></div>
+      <li><a href="loja.php">Loja</a></li><li><a href="acompanhar.php">Acompanhar pedido</a></li><li><a href="privacidade.php">Política de privacidade</a></li><?php if ($contas): ?><li><a href="minha_conta.php"<?= (!$logada && $lojaOn) ? ' data-abrir-conta' : '' ?>>Minha conta</a></li><?php endif; ?></ul></div>
   </div>
   <div class="lj-rodape-nota">© <?= date('Y') ?> Rainha dos Personalizados. Todos os direitos reservados.</div>
 </footer>
@@ -247,4 +247,7 @@ function loja_rodape(string $ativa = ''): void {
 // Número de itens do pedido em andamento (guardado neste aparelho) nos selos do cabeçalho e da barra do celular
 (() => { try { const n = parseInt(localStorage.getItem('rainha_cart_n') || '0', 10) || 0; document.querySelectorAll('.lj-cartcount').forEach(b => { b.textContent = n; b.classList.toggle('zero', n < 1); }); } catch (e) {} })();
 </script>
+<?php $vAs = e(is_file(__DIR__ . '/../VERSION') ? trim((string)file_get_contents(__DIR__ . '/../VERSION')) : '1'); ?>
+<script src="assets/zona.js?v=<?= $vAs ?>"></script>
+<script src="assets/anima.js?v=<?= $vAs ?>"></script>
 <?php }

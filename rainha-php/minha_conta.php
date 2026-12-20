@@ -34,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (loja_limite_estourou($pdo, 'contacriar', 6, 60)) $resp(false, 'Muitas contas criadas em pouco tempo. Aguarde um pouco ou fale com a loja.');
         $senha = (string)($_POST['senha'] ?? '');
         if ($m = conta_validar($nome, $tel, $email, $end, $senha)) $resp(false, $m);
+        if (post('aceite') !== '1') $resp(false, 'Para criar a conta, leia e aceite a Política de privacidade.');
         $r = conta_criar($pdo, $nome, $tel, $email, $end, $senha);
         if (!$r['ok']) $resp(false, $r['msg']);
         loja_limite_marcar($pdo, 'contacriar');
@@ -112,9 +113,10 @@ loja_cabecalho('conta');
           <div class="mb-3"><label class="form-label" for="nEnd">Endereço para entrega <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="nEnd" name="endereco" rows="2" maxlength="400" autocomplete="street-address" placeholder="Rua, número, bairro, cidade e ponto de referência"></textarea></div>
           <div class="mb-3"><label class="form-label" for="nSenha">Crie uma senha</label><input class="form-control" id="nSenha" name="senha" type="password" minlength="<?= CONTA_SENHA_MIN ?>" maxlength="72" autocomplete="new-password" required><div class="form-text">Pelo menos <?= CONTA_SENHA_MIN ?> caracteres.</div></div>
           <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="nLemb" name="lembrar" value="1" checked><label class="form-check-label" for="nLemb">Manter conectada neste aparelho</label></div>
+          <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="nAceite" name="aceite" value="1" required><label class="form-check-label" for="nAceite">Li e aceito a <a href="privacidade.php" target="_blank" rel="noopener">Política de privacidade</a></label></div>
           <div class="lj-armadilha" aria-hidden="true"><label>Não preencha este campo <input name="empresa" tabindex="-1" autocomplete="off"></label></div>
           <button class="btn btn-primary btn-lg w-100">Criar minha conta</button>
-          <div class="form-text mt-2">Usamos seus dados só para pedidos e contato sobre eles. Você pode excluir a conta quando quiser.</div>
+          <div class="form-text mt-2">Usamos seus dados só para pedidos e contato sobre eles. Você pode excluir a conta quando quiser. <a href="privacidade.php">Saiba mais</a>.</div>
         </form>
       </div>
     </div>
@@ -198,7 +200,7 @@ loja_cabecalho('conta');
       <?= csrf_field() ?><input type="hidden" name="acao" value="excluir">
       <b>Tem certeza?</b> Seus dados salvos serão apagados. Digite sua senha para confirmar.
       <div class="my-3"><label class="form-label" for="xSenha">Sua senha</label><input class="form-control" id="xSenha" name="senha" type="password" autocomplete="current-password" required></div>
-      <div class="d-flex flex-wrap gap-2"><button class="btn btn-danger">Sim, excluir minha conta</button><button type="button" class="btn btn-outline-secondary" id="btnExcluirNao">Voltar</button></div>
+      <div class="d-flex flex-wrap gap-2"><button class="btn btn-danger" data-segurar="Segure para excluir a conta" data-segurar-feito="Excluindo…">Sim, excluir minha conta</button><button type="button" class="btn btn-outline-secondary" id="btnExcluirNao">Voltar</button></div>
     </form>
   </section>
 <?php endif; ?>

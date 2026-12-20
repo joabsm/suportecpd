@@ -20,7 +20,7 @@ try {
     } catch (Throwable) {}   // banco ainda sem as colunas do Mercado Pago
     try {
         $q = $pdo->prepare('SELECT id, tipo, pedido_id, titulo, texto FROM painel_eventos WHERE id > ? ORDER BY id LIMIT 10'); $q->execute([$e]);
-        foreach ($q->fetchAll() as $x) { $r['eventos'][] = ['id' => (int)$x['id'], 'tipo' => $x['tipo'], 'titulo' => $x['titulo'], 'texto' => (string)$x['texto'], 'href' => $x['tipo'] === 'cancelado' ? 'cancelados.php#ped-' . (int)$x['pedido_id'] : 'pedidos.php#ped-' . (int)$x['pedido_id']]; $r['e'] = max($r['e'], (int)$x['id']); }
+        foreach ($q->fetchAll() as $x) { $r['eventos'][] = ['id' => (int)$x['id'], 'tipo' => $x['tipo'], 'titulo' => $x['titulo'], 'texto' => (string)$x['texto'], 'href' => $x['tipo'] === 'cancelado' ? 'cancelados.php#ped-' . (int)$x['pedido_id'] : ($x['tipo'] === 'avaliacao' ? 'avaliacoes.php?f=todas' : 'pedidos.php#ped-' . (int)$x['pedido_id'])]; $r['e'] = max($r['e'], (int)$x['id']); }
     } catch (Throwable) {}   // banco ainda sem a tabela
     $r['avisos'] = (int)$pdo->query("SELECT COUNT(*) FROM pedidos WHERE origem = 'Site' AND status = 'Novo'")->fetchColumn();
 } catch (Throwable) {}

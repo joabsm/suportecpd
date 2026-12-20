@@ -228,10 +228,11 @@ page_start('Transações', 'transacoes');
 document.querySelectorAll('[data-consultar]').forEach(b => b.addEventListener('click', async () => {
   const box = b.closest('.tx-det').querySelector('.tx-mp');
   b.disabled = true; const t = b.innerHTML; b.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Consultando…';
-  box.hidden = false; box.textContent = '';
+  box.hidden = false; box.innerHTML = window.RainhaEsqueleto ? RainhaEsqueleto(4) : '';
   try {
     const r = await fetch('transacoes.php?mp=1&tipo=' + encodeURIComponent(b.dataset.consultar) + '&id=' + encodeURIComponent(b.dataset.id), {credentials: 'same-origin', headers: {Accept: 'application/json'}});
     const j = await r.json();
+    box.innerHTML = ''; box.classList.remove('revelando'); void box.offsetWidth; box.classList.add('revelando');
     if (!j.ok) { box.innerHTML = '<div class="alert alert-warning py-2 mb-0"></div>'; box.firstChild.textContent = j.erro; }
     else {
       const h = document.createElement('div'); h.className = 'tx-mp-cab'; h.innerHTML = '<img src="assets/mercadopago.svg" alt="" width="20" height="20"> Dados do Mercado Pago agora'; box.append(h);

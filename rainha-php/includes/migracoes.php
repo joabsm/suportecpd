@@ -161,6 +161,17 @@ function lista_migracoes(): array {
             if (!mg_tem_tabela($pdo, 'pedido_baixas')) $pdo->exec("CREATE TABLE pedido_baixas (id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NULL, cliente_nome VARCHAR(120) NOT NULL, descricao VARCHAR(250) NULL, valor DECIMAL(10,2) NOT NULL DEFAULT 0, pago DECIMAL(10,2) NOT NULL DEFAULT 0, devolvido TINYINT(1) NOT NULL DEFAULT 0, motivo VARCHAR(10) NOT NULL DEFAULT 'Cancelado', quem VARCHAR(10) NULL, obs VARCHAR(300) NULL, data DATE NOT NULL, criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY idx_baixa_pedido (pedido_id), KEY idx_baixa_data (data)) ENGINE=InnoDB");
             if (!mg_tem_coluna($pdo, 'produtos', 'categoria')) $pdo->exec('ALTER TABLE produtos ADD COLUMN categoria VARCHAR(40) NULL');
         }],
+        '2026-12-24_avaliacoes' => ['Avaliações das clientes (corações, comentário e foto) e configuração da política de privacidade', function (PDO $pdo) {
+            if (!mg_tem_tabela($pdo, 'avaliacoes')) $pdo->exec("CREATE TABLE avaliacoes (
+              id INT AUTO_INCREMENT PRIMARY KEY, pedido_id INT NOT NULL, item_id INT NOT NULL, produto_id INT NULL,
+              produto_nome VARCHAR(160) NOT NULL DEFAULT '', cliente_nome VARCHAR(120) NOT NULL DEFAULT '', nome_publico VARCHAR(40) NOT NULL DEFAULT '',
+              nota TINYINT NOT NULL, texto VARCHAR(600) NOT NULL DEFAULT '', foto VARCHAR(60) NULL,
+              status VARCHAR(12) NOT NULL DEFAULT 'Pendente', resposta VARCHAR(400) NULL, resposta_em DATETIME NULL,
+              criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE KEY uq_aval_item (item_id), KEY idx_aval_prod (produto_id, status), KEY idx_aval_status (status), KEY idx_aval_pedido (pedido_id)
+            ) ENGINE=InnoDB");
+            if (mg_tem_tabela($pdo, 'loja_contas') && !mg_tem_coluna($pdo, 'loja_contas', 'aceite_privacidade')) $pdo->exec('ALTER TABLE loja_contas ADD COLUMN aceite_privacidade DATETIME NULL');
+        }],
         '2026-12-23_pedido_excluido' => ['Pedido entregue pode ser excluído sem apagar a venda, o caixa e o estoque (fica guardado para ver os detalhes)', function (PDO $pdo) {
             if (!mg_tem_coluna($pdo, 'pedidos', 'excluido_em')) $pdo->exec('ALTER TABLE pedidos ADD COLUMN excluido_em DATETIME NULL, ADD KEY idx_pedido_excluido (excluido_em)');
         }],

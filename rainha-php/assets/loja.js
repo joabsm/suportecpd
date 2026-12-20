@@ -136,12 +136,28 @@
     if (!p.fotoG && fotos.length) $('dtFoto').innerHTML = `<img src="${esc(fotos[0].g)}" alt="${esc(p.nome)}" decoding="async">`;
     $('dtCredito').textContent = p.credito ? 'Foto: ' + p.credito : ''; $('dtCredito').hidden = !p.credito;
     $('dtEscolher').dataset.id = id;
+    $('dtFav').dataset.id = id; pintarFav($('dtFav'), favs.has(id), false);
+    // avaliações publicadas do produto (só de quem comprou)
+    const av = p.aval, boxAv = $('dtAval'); boxAv.hidden = !av || !av.n;
+    if (av && av.n) {
+      $('dtAvalT').innerHTML = 'Avaliações <span class="lj-aval-media ms-1">' + coracoesHtml(av.media) + ' ' + String(av.media).replace('.', ',') + ' · ' + av.n + (av.n === 1 ? ' avaliação' : ' avaliações') + '</span>';
+      $('dtAvalLista').innerHTML = av.itens.map(a => `<article class="lj-aval"><div class="lj-aval-cab"><span><b>${esc(a.nome)}</b> ${coracoesHtml(a.nota)}</span><span class="lj-aval-verif"><i class="bi bi-patch-check-fill" aria-hidden="true"></i> Compra verificada</span></div>`
+        + (a.texto ? `<p>“${esc(a.texto)}”</p>` : '')
+        + (a.foto ? `<a class="lj-aval-foto" href="${esc(a.fotoG)}" target="_blank" rel="noopener" aria-label="Ver a foto de ${esc(a.nome)} maior"><img src="${esc(a.foto)}" alt="Foto enviada por ${esc(a.nome)}" loading="lazy"></a>` : '')
+        + (a.resposta ? `<div class="lj-aval-resposta"><b>Resposta da loja:</b> ${esc(a.resposta)}</div>` : '')
+        + `<small class="text-secondary d-block mt-1">${esc(a.quando.split('-').reverse().join('/'))}</small></article>`).join('');
+    }
     mDet.show();
   }
   $('dtEscolher').onclick = () => { depoisDet = +$('dtEscolher').dataset.id; mDet.hide(); };
   $('mDet').addEventListener('hidden.bs.modal', () => { if (depoisDet) { const id = depoisDet; depoisDet = 0; abrirItem(id); } });
   document.addEventListener('click', ev => {
-    const d = ev.target.closest('[data-detalhe]'); if (d) { abrirDetalhe(+d.dataset.detalhe); return; }
+    const fv = ev.target.closest('[data-fav]'); if (fv) { alternarFav(+fv.dataset.fav, true); return; }
+    const d = ev.target.closest('[data-detalhe]'); if (d) {
+      abrirDetalhe(+d.dataset.detalhe);
+      if (d.hasAttribute('data-ir-aval')) $('mDet').addEventListener('shown.bs.modal', () => { const a = $('dtAval'); if (!a.hidden) a.scrollIntoView({behavior: 'smooth', block: 'start'}); }, {once: true});
+      return;
+    }
     const b = ev.target.closest('[data-produto]'); if (b) abrirItem(+b.dataset.produto);
   });
   const qtdAjusta = d => { $('itQtd').value = Math.max(1, Math.min(999, (parseInt($('itQtd').value, 10) || 1) + d)); totalItem(); };
@@ -282,7 +298,7 @@
     $('mConta').addEventListener('hidden.bs.modal', () => { if (reabrirCarrinho) { reabrirCarrinho = false; mCart.show(); } });
     $('fLogin').addEventListener('submit', ev => { ev.preventDefault(); enviarConta($('fLogin'), $('lgBtn'), 'entrar'); });
     $('fNova').addEventListener('submit', ev => { ev.preventDefault(); enviarConta($('fNova'), $('ncBtn'), 'criar'); });
-    $('fCriar').addEventListener('change', () => { $('grpSenha').hidden = !$('fCriar').checked; if ($('fCriar').checked) setTimeout(() => $('fSenha').focus(), 50); montarPagamento(); });
+    $('fCriar').addEventListener('change', () => { $('grpSenha').hidden = !$('fCriar').checked; if ($('fAceite')) $('fAceite').required = $('fCriar').checked; if ($('fCriar').checked) setTimeout(() => $('fSenha').focus(), 50); montarPagamento(); });
   }
 
   /* ---------- Pagamento por Pix (só aparece se a loja ligou o Pix e se todos os itens têm preço) ---------- */
@@ -413,11 +429,37 @@
   /* ---------- Busca e categorias da vitrine ---------- */
   const cards = [...document.querySelectorAll('#vitrine .lj-card')];
   let catAtual = 'todos', termo = '';
+  /* ---------- Favoritos (coração líquido; ficam guardados neste aparelho) ---------- */
+  const FAV = 'rainha_favs';
+  let favs = new Set(); try { favs = new Set(JSON.parse(localStorage.getItem(FAV) || '[]').map(Number).filter(id => prods.has(id))); } catch (e) {}
+  function pintarFav(btn, on, anim) {
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const svg = btn.querySelector('svg'), p = prods.get(+(btn.dataset.fav || btn.dataset.id)), nome = p ? p.nome : 'produto';
+    if (svg) { if (anim && window.RainhaCoracaoEncher) RainhaCoracaoEncher(svg, on); else svg.style.setProperty('--nivel', on ? 1 : 0); }
+    btn.setAttribute('aria-label', (on ? 'Tirar dos favoritos: ' : 'Favoritar ') + nome);
+    const t = btn.querySelector('span'); if (t) t.textContent = on ? 'Nos favoritos' : 'Favoritar';
+  }
+  function atualizarFavs() {
+    const n = favs.size; if ($('chipFav')) { $('chipFav').hidden = n === 0; $('favN').textContent = n ? '(' + n + ')' : ''; }
+    if (!n && catAtual === 'favoritos') { catAtual = 'todos'; $('chips').querySelectorAll('.lj-chip').forEach(x => x.classList.toggle('ativo', x.dataset.cat === 'todos')); }
+  }
+  function alternarFav(id, anim) {
+    if (favs.has(id)) favs.delete(id); else favs.add(id);
+    try { localStorage.setItem(FAV, JSON.stringify([...favs])); } catch (e) {}
+    document.querySelectorAll('[data-fav="' + id + '"]').forEach(b => pintarFav(b, favs.has(id), anim));
+    if (+$('dtFav').dataset.id === id) pintarFav($('dtFav'), favs.has(id), anim);
+    atualizarFavs(); filtrar();
+  }
+  function coracoesHtml(n) {
+    if (!window.RainhaCoracao) return '<span class="visually-hidden">' + n + ' de 5</span>';
+    return '<span class="coracoes pequenos" role="img" aria-label="' + String(n).replace('.', ',') + ' de 5 corações">' + [0, 1, 2, 3, 4].map(i => RainhaCoracao(Math.max(0, Math.min(1, n - i)))).join('') + '</span>';
+  }
+  $('dtFav').addEventListener('click', () => alternarFav(+$('dtFav').dataset.id, true));
   function filtrar() {
     const t = norm(termo); let reais = 0, visiveis = 0;
     cards.forEach(c => {
       const livre = c.hasAttribute('data-livre');
-      const okCat = catAtual === 'todos' || c.dataset.cat === catAtual;
+      const fid = c.querySelector('[data-fav]'), okCat = catAtual === 'todos' || (catAtual === 'favoritos' ? !!fid && favs.has(+fid.dataset.fav) : c.dataset.cat === catAtual);
       const mostra = okCat && (!t || norm(c.dataset.nome).includes(t));
       c.hidden = !mostra; if (mostra) { visiveis++; if (!livre) reais++; }
     });
@@ -428,6 +470,7 @@
     const b = ev.target.closest('[data-cat]'); if (!b) return;
     catAtual = b.dataset.cat; $('chips').querySelectorAll('.lj-chip').forEach(x => x.classList.toggle('ativo', x === b)); filtrar();
   });
+  document.querySelectorAll('[data-fav]').forEach(b => pintarFav(b, favs.has(+b.dataset.fav), false)); atualizarFavs();
   $('busca').addEventListener('input', () => { termo = $('busca').value; filtrar(); });
   $('busca').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); const v = document.getElementById('vitrine'); if (v) v.scrollIntoView({behavior: 'smooth', block: 'start'}); } });
   document.querySelectorAll('[data-busca-foco]').forEach(b => { b.onclick = () => { window.scrollTo({top: 0, behavior: 'smooth'}); $('busca').focus(); }; });

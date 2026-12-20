@@ -118,11 +118,12 @@ $maxG = max(1, ...array_map(fn($v) => max($v['e'], $v['s']), array_values($porDi
   const m = document.getElementById('mDetPed'), corpo = m.querySelector('.modal-body');
   document.addEventListener('click', async ev => {
     const b = ev.target.closest('[data-detalhe]'); if (!b) return;
-    corpo.innerHTML = '<div class="text-center text-secondary py-5"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Carregando…</div>';
+    corpo.innerHTML = window.RainhaEsqueleto ? RainhaEsqueleto(6) : '<div class="text-center text-secondary py-5"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Carregando…</div>';
     bootstrap.Modal.getOrCreateInstance(m).show();
     try {
       const r = await fetch('pedido_detalhe.php?parcial=1&' + b.dataset.detalhe, {credentials: 'same-origin'});
       corpo.innerHTML = r.ok ? await r.text() : '<div class="alert alert-warning mb-0">Não foi possível abrir os detalhes.</div>';
+      corpo.firstElementChild && corpo.classList.remove('revelando'); void corpo.offsetWidth; corpo.classList.add('revelando');
       const t = corpo.querySelector('[data-titulo]'); if (t) document.getElementById('mDetPedT').textContent = t.dataset.titulo;
     } catch (e) { corpo.innerHTML = '<div class="alert alert-warning mb-0">Não foi possível abrir os detalhes agora.</div>'; }
   });

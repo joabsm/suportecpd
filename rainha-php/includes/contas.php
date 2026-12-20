@@ -88,7 +88,9 @@ function conta_criar(PDO $pdo, string $nome, string $tel, string $email, string 
         if ($r = $q->fetch()) return ['ok' => false, 'msg' => 'Já existe uma conta com ' . ($r['email'] === $email ? 'este e-mail' : 'este telefone') . '. Use “Entrar” (se esqueceu a senha, fale com a loja).', 'id' => 0];
         $pdo->prepare('INSERT INTO loja_contas (nome, telefone, tel_chave, email, endereco, senha) VALUES (?,?,?,?,?,?)')
             ->execute([$nome, mb_substr($tel, 0, 30), $chave, $email, $endereco !== '' ? $endereco : null, password_hash($senha, PASSWORD_DEFAULT)]);
-        return ['ok' => true, 'msg' => '', 'id' => (int)$pdo->lastInsertId()];
+        $id = (int)$pdo->lastInsertId();
+        try { $pdo->prepare('UPDATE loja_contas SET aceite_privacidade = NOW() WHERE id = ?')->execute([$id]); } catch (Throwable) {}   // quem chama já conferiu o aceite
+        return ['ok' => true, 'msg' => '', 'id' => $id];
     } catch (Throwable) { return ['ok' => false, 'msg' => 'Não foi possível criar a conta agora. Tente de novo em instantes.', 'id' => 0]; }
 }
 /** Entrar com e-mail ou telefone + senha. Devolve ['ok' => bool, 'msg' => string, 'id' => int]. */

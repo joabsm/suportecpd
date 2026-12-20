@@ -336,7 +336,8 @@ function vars_msg(array $o, array $its, float $saldo, array $cfgw, bool $lojaOn)
         'itens' => mb_substr($its ? implode(', ', array_map(fn($i) => $i['quantidade'] . '× ' . $i['descricao'], $its)) : trim((string)preg_replace('/\s+/', ' ', (string)$o['descricao'])), 0, 200) ?: 'seu pedido',
         'valor' => brl($o['valor']), 'saldo' => brl($saldo), 'entrega' => $o['data_entrega'] ? dt($o['data_entrega']) : 'a combinar',
         'loja' => $cfgw['loja'], 'pix' => $cfgw['pix'], 'acompanhar' => loja_frase_acompanhar((int)$o['id'], $lojaOn),
-        'link_pagamento' => $saldo > 0.009 ? pagar_url($GLOBALS['pdo'], (int)$o['id']) : ''];
+        'link_pagamento' => $saldo > 0.009 ? pagar_url($GLOBALS['pdo'], (int)$o['id']) : '',
+        'avaliar' => $lojaOn ? loja_url('acompanhar.php?n=' . (int)$o['id'] . '#avaliar') : ''];
 }
 // Logo depois de mudar o status: oferece avisar o cliente no WhatsApp (1 toque)
 $aviso = null;
@@ -502,6 +503,9 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
             <?php endif; ?>
             <?php if ($kSt): ?>
             <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, msg_render($modelos[$kSt]['texto'], $vars))) ?>" target="_blank" rel="noopener"><span class="wa-ico ouro"><i class="bi bi-box-seam" aria-hidden="true"></i></span><span><b>Avisar o status</b><small>Agora: <?= e($o['status']) ?></small></span></a></li>
+            <?php endif; ?>
+            <?php if ($o['status'] === 'Entregue' && $lojaOn): ?>
+            <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, msg_render($modelos['avaliacao']['texto'], $vars))) ?>" target="_blank" rel="noopener"><span class="wa-ico rosa"><i class="bi bi-heart" aria-hidden="true"></i></span><span><b>Pedir avaliação</b><small>Link para avaliar com corações e foto</small></span></a></li>
             <?php endif; ?>
             <?php if ($nArteEnv): ?>
             <li><a class="dropdown-item wa-op" href="<?= e(wa_link($tel, msg_render($modelos['arte']['texto'], $vars))) ?>" target="_blank" rel="noopener"><span class="wa-ico azul"><i class="bi bi-palette" aria-hidden="true"></i></span><span><b>Pedir aprovação da arte</b><small><?= $nArteEnv > 1 ? $nArteEnv . ' artes aguardando' : '1 arte aguardando' ?></small></span></a></li>
@@ -680,7 +684,7 @@ $curto = ['Novo' => 'Novos', 'Em produção' => 'Produção', 'Pronto' => 'Pront
     </div>
     <p class="small text-secondary mt-3 mb-0"><i class="bi bi-info-circle" aria-hidden="true"></i> Os detalhes do pedido continuam no Fluxo de caixa (botão Detalhes), e de lá dá para trazê-lo de volta.</p>
   </div>
-  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button class="btn btn-danger del-ok">Excluir pedido</button></div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button class="btn btn-danger del-ok" data-segurar="Segure para excluir" data-segurar-feito="Excluído">Excluir pedido</button></div>
 </form></div></div>
 <div class="modal fade" id="mPags" tabindex="-1" aria-labelledby="mPagsT" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down"><div class="modal-content">
   <div class="modal-header"><h2 class="modal-title fs-5" id="mPagsT">Pagamentos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
@@ -876,7 +880,8 @@ document.getElementById('mDelPed').addEventListener('show.bs.modal', ev => {   /
   m.querySelectorAll('.del-falta-v').forEach(x => x.textContent = fmt(falta));
   m.querySelectorAll('.del-pago').forEach(x => x.textContent = fmt(+d.pago || 0));
   m.querySelector('.del-total').textContent = fmt(+d.total || 0);
-  m.querySelector('.del-ok').textContent = deve ? 'Excluir mesmo assim' : 'Excluir pedido';
+  const ok = m.querySelector('.del-ok'), tOk = deve ? 'Segure para excluir mesmo assim' : 'Segure para excluir';
+  if (ok.segurarTexto) { ok.segurarReset(); ok.segurarTexto(tOk); } else ok.textContent = deve ? 'Excluir mesmo assim' : 'Excluir pedido';
   const card = document.getElementById('ped-' + d.id), rec = card && card.querySelector('[data-bs-target="#mPag"]'), cob = card && card.querySelector('.wa-op .wa-ico.rosa');
   const bRec = m.querySelector('.del-receber'), bCob = m.querySelector('.del-cobrar');
   bRec.hidden = !rec; bCob.hidden = !cob;

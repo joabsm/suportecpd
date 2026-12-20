@@ -107,6 +107,7 @@ CREATE TABLE loja_contas (
   falhas INT NOT NULL DEFAULT 0,
   bloqueada_ate DATETIME NULL,
   ultimo_acesso DATETIME NULL,
+  aceite_privacidade DATETIME NULL,              -- quando aceitou a política de privacidade ao criar a conta
   criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_conta_tel (tel_chave),
   UNIQUE KEY uk_conta_email (email)
@@ -419,3 +420,25 @@ CREATE TABLE produto_fotos (
   KEY idx_pfoto_produto (produto_id),
   FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE avaliacoes (                          -- avaliação da cliente por item de pedido entregue
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id INT NOT NULL,
+  item_id INT NOT NULL,
+  produto_id INT NULL,
+  produto_nome VARCHAR(160) NOT NULL DEFAULT '',
+  cliente_nome VARCHAR(120) NOT NULL DEFAULT '',
+  nome_publico VARCHAR(40) NOT NULL DEFAULT '',     -- primeiro nome + inicial (o que aparece na loja)
+  nota TINYINT NOT NULL,                            -- 1 a 5 corações
+  texto VARCHAR(600) NOT NULL DEFAULT '',
+  foto VARCHAR(60) NULL,
+  status VARCHAR(12) NOT NULL DEFAULT 'Pendente',   -- Pendente, Publicada, Oculta, Privada (sem autorização para mostrar)
+  resposta VARCHAR(400) NULL,
+  resposta_em DATETIME NULL,
+  criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_aval_item (item_id),
+  KEY idx_aval_prod (produto_id, status),
+  KEY idx_aval_status (status),
+  KEY idx_aval_pedido (pedido_id)
+) ENGINE=InnoDB;
+

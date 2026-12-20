@@ -34,7 +34,12 @@ function brl($v): string { return 'R$ ' . number_format((float)$v, 2, ',', '.');
 function dt(?string $d): string { return $d ? date('d/m/Y', strtotime($d)) : '—'; }
 function post(string $k): string { return trim((string)($_POST[$k] ?? '')); }
 function flash(string $msg, string $type = 'success'): void { $_SESSION['flash'] = [$msg, $type]; }
-function go(string $url): void { header("Location: $url"); exit; }
+function go(string $url): void {
+    if (($_SERVER['HTTP_X_RAINHA_ENVIO'] ?? '') === '1') {   // envio com barra de progresso (assets/anima.js): a página decide para onde ir
+        header('Content-Type: application/json; charset=utf-8'); echo json_encode(['ir' => $url], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); exit;
+    }
+    header("Location: $url"); exit;
+}
 function js(array $row): string { return e(json_encode($row, JSON_UNESCAPED_UNICODE)); }
 function csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(16)); }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf() . '">'; }

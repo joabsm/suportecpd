@@ -620,3 +620,120 @@ a.chip{text-decoration:none}
   .gal-extras{grid-template-columns:repeat(4,minmax(0,1fr));border-left:0;border-top:1px dashed #d4d8e1;padding:12px 0 0;gap:8px}
   .gal-slot.vazio span{font-size:.68rem;line-height:1.1;text-align:center}
 }
+/* ==================== Animações (assets/anima.js) ==================== */
+/* 1. Botão elástico: a bolinha estica ao pressionar e passa um pouco do ponto ao soltar */
+.form-switch .form-check-input{--bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8' preserveAspectRatio='none'%3e%3crect x='-3' y='-3' width='6' height='6' rx='3' fill='rgba%280, 0, 0, 0.25%29'/%3e%3c/svg%3e");background-size:1em 1em;transition:background-position .42s cubic-bezier(.34,1.56,.64,1),background-size .22s ease,background-color .2s,border-color .2s}
+.form-switch .form-check-input:focus{--bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8' preserveAspectRatio='none'%3e%3crect x='-3' y='-3' width='6' height='6' rx='3' fill='%23e597b6'/%3e%3c/svg%3e")}
+.form-switch .form-check-input:checked{--bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8' preserveAspectRatio='none'%3e%3crect x='-3' y='-3' width='6' height='6' rx='3' fill='%23fff'/%3e%3c/svg%3e")}
+.form-switch .form-check-input:active{background-size:1.5em 1em;filter:none}
+.interruptor .trilho::after{transition:left .45s cubic-bezier(.34,1.56,.64,1),width .22s ease}
+.interruptor:active .trilho::after{width:27px}
+.interruptor[aria-checked=true]:active .trilho::after{left:14px}
+/* 2. Segurar para confirmar */
+.segurar{position:relative;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;--seg:0}
+.segurar.btn-danger{background:#f9e3e3;border-color:#efc2c2;color:#a3191f}
+.segurar.btn-danger:hover{background:#f6d9d9;color:#a3191f}
+.segurar .seg-fill{position:absolute;inset:0;z-index:-1;background:#e7a4a4;transform-origin:left center;transform:scaleX(var(--seg));border-radius:inherit}
+.segurar .seg-txt{position:relative;font-weight:800}
+.segurar.segurando{transform:scale(.97);transition:transform .2s}
+.segurar.feito{background:#d42a2a!important;border-color:#d42a2a!important;color:#fff!important;transition:background .2s}
+.segurar.feito .seg-fill{opacity:0}
+.segurar.dica{animation:segDica .4s}
+@keyframes segDica{20%,60%{translate:-4px 0}40%,80%{translate:4px 0}}
+/* 3. Botão ímã */
+.ima{transition:translate .55s cubic-bezier(.34,1.56,.64,1)}
+.ima.ima-on{transition:translate .12s ease-out}
+/* 4. Aba deslizante */
+.desliza{position:relative;isolation:isolate}
+.desliza-pill{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border-radius:999px;opacity:0;list-style:none;
+  transition:transform .48s cubic-bezier(.34,1.35,.64,1),width .48s cubic-bezier(.34,1.35,.64,1),height .3s,opacity .2s}
+.desliza-pill.sem-anim{transition:none}
+.desliza>*:not(.desliza-pill),.desliza .nav-item>.nav-link{position:relative;z-index:1}
+.chips.desliza-pronto .desliza-pill,.lj-chips.desliza-pronto .desliza-pill,.lj-chips-pedidos.desliza-pronto .desliza-pill,.adm .nav-tabs.desliza-pronto .desliza-pill,.nav-pills.desliza-pronto .desliza-pill{background:var(--pri,#c2336a);box-shadow:0 4px 14px rgba(194,51,106,.28)}
+.chips.desliza-pronto .chip,.lj-chips.desliza-pronto .lj-chip,.lj-chips-pedidos.desliza-pronto .lj-chip-pedido,.adm .nav-tabs.desliza-pronto .nav-link,.nav-pills.desliza-pronto .nav-link{background:transparent;box-shadow:none;transition:color .25s,border-color .25s,background .15s}
+.chips.desliza-pronto .chip:not(.ativo):not([aria-pressed=true]):hover,.lj-chips.desliza-pronto .lj-chip:not(.ativo):hover,.adm .nav-tabs.desliza-pronto .nav-link:not(.active):hover{background:rgba(194,51,106,.07)}
+.mk-seg.desliza-pronto .desliza-pill{background:#fff;border-radius:9px;box-shadow:0 1px 5px #c2336a2e}
+.mk-seg.desliza-pronto button.on{background:transparent;box-shadow:none}
+.nav-tabs:not(.adm .nav-tabs).desliza-pronto .desliza-pill{display:none}
+/* 5. Carregar e revelar */
+img.revela{background:linear-gradient(100deg,#f2e9e5 30%,#fbf6f3 50%,#f2e9e5 70%) 0 0/300% 100%;animation:brilho 1.2s linear infinite;color:transparent}
+img.revelado{animation:revelar .6s cubic-bezier(.2,.7,.2,1)}
+@keyframes brilho{from{background-position:100% 0}to{background-position:-200% 0}}
+@keyframes revelar{from{opacity:0;filter:blur(12px);transform:scale(1.04)}to{opacity:1;filter:none;transform:none}}
+.esqueleto{display:flex;flex-direction:column;gap:10px;padding:6px 0}
+.esq-foto,.esq-linha{border-radius:10px;background:linear-gradient(100deg,#f2e9e5 30%,#fbf6f3 50%,#f2e9e5 70%) 0 0/300% 100%;animation:brilho 1.2s linear infinite}
+.esq-foto{height:140px;border-radius:14px}.esq-linha{height:14px}
+/* 6. Botão vira progresso */
+.vira-prog{transition:background .3s,color .3s,border-color .3s;white-space:nowrap}
+.vira-prog.vp-on{background:#efe6e9!important;border-color:#efe6e9!important;color:var(--marinho,#2b2a49)!important;opacity:1!important;display:inline-flex;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;padding-top:6px;padding-bottom:6px}
+.vp-barra{display:block;height:6px;border-radius:99px;background:#fff;overflow:hidden;min-width:90px}
+.vp-enche{display:block;height:100%;width:0;border-radius:inherit;background:var(--pri,#c2336a);transition:width .25s ease}
+.vp-num{font-size:.78rem;font-weight:800;line-height:1;text-align:center;font-variant-numeric:tabular-nums}
+.vira-prog.vp-ok{background:#1f9d55!important;border-color:#1f9d55!important;color:#fff!important;animation:vpOk .45s cubic-bezier(.34,1.56,.64,1)}
+.vp-ok-txt{font-weight:800}
+@keyframes vpOk{from{transform:scale(.9)}to{transform:none}}
+/* 7. Menu que nasce do botão */
+.dropdown-menu.show{animation:menuNasce .3s cubic-bezier(.34,1.45,.64,1);transform-origin:top left}
+.dropdown-menu-end.show,.dropdown-menu.show[data-popper-placement$="-end"]{transform-origin:top right}
+.dropdown-menu.show[data-popper-placement^="top"]{transform-origin:bottom left}
+.dropdown-menu.show[data-popper-placement="top-end"]{transform-origin:bottom right}
+.dropdown-menu.show>li,.dropdown-menu.show>.dropdown-item,.dropdown-menu.show>a,.dropdown-menu.show>form{animation:menuItem .32s both}
+.dropdown-menu.show>:nth-child(2){animation-delay:.03s}.dropdown-menu.show>:nth-child(3){animation-delay:.06s}.dropdown-menu.show>:nth-child(4){animation-delay:.09s}
+.dropdown-menu.show>:nth-child(5){animation-delay:.12s}.dropdown-menu.show>:nth-child(6){animation-delay:.15s}.dropdown-menu.show>:nth-child(n+7){animation-delay:.18s}
+@keyframes menuNasce{from{opacity:0;scale:.55}to{opacity:1;scale:1}}
+@keyframes menuItem{from{opacity:0;translate:0 -4px}to{opacity:1;translate:0 0}}
+/* 8. Busca que abre */
+@media (min-width:992px){
+  .adm-busca.busca-abre{flex:0 1 auto;width:280px;max-width:none;transition:width .5s cubic-bezier(.34,1.3,.64,1)}
+  .adm-busca.busca-abre.aberta,.adm-busca.busca-abre:focus-within{width:min(560px,46vw)}
+  .lj-busca.busca-abre{flex:0 1 auto;width:240px;transition:width .5s cubic-bezier(.34,1.3,.64,1)}
+  .lj-busca.busca-abre.aberta,.lj-busca.busca-abre:focus-within{width:min(460px,40vw)}
+}
+.busca-abre>i,.busca-abre>svg{transition:transform .45s cubic-bezier(.34,1.56,.64,1),color .2s}
+.busca-abre.aberta>i,.busca-abre.aberta>svg{transform:translateY(-50%) rotate(-12deg) scale(1.15);color:var(--pri,#c2336a)}
+/* 9. Balão com peso */
+.balao-wrap{position:relative;display:inline-block;vertical-align:middle;max-width:100%}
+.mk-rg .balao-wrap,.balao-wrap:has(> .form-range){display:block}
+.balao-wrap>input[type=range]{width:100%}
+.balao{position:absolute;bottom:calc(100% + 2px);left:0;transform:translateX(-50%) rotate(var(--ang,0deg));transform-origin:50% 130%;pointer-events:none;opacity:0;scale:.6;transition:opacity .2s,scale .3s cubic-bezier(.34,1.56,.64,1);z-index:5}
+.balao-txt{display:block;background:var(--marinho,#2b2a49);color:#fff;font-size:.74rem;font-weight:800;line-height:1;padding:6px 8px;border-radius:8px;white-space:nowrap;font-variant-numeric:tabular-nums;position:relative}
+.balao-txt::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:5px solid transparent;border-top-color:var(--marinho,#2b2a49)}
+.balao-wrap.bal-on .balao,.balao-wrap.bal-foco .balao{opacity:1;scale:1}
+/* 10. Coração líquido */
+.coracao{width:1.4em;height:1.3em;display:inline-block;overflow:visible;vertical-align:-.25em}
+.coracao .cor-fundo{fill:#fff}
+.coracao .cor-borda{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.coracao .cor-liq{transform:translateY(calc((1 - var(--nivel,0)) * 30px + .5px));transition:transform .2s}
+.coracao .cor-onda{fill:#e0245e}
+.coracao.enchendo .cor-liq{animation:corEnche 1s cubic-bezier(.3,.7,.3,1) both}
+.coracao.enchendo .cor-onda,.coracao.esvaziando .cor-onda{animation:corOnda .55s linear 2}
+.coracao.enchendo{animation:corPulo .5s .75s cubic-bezier(.34,1.56,.64,1)}
+.coracao.esvaziando .cor-liq{animation:corEsvazia .45s ease-in both}
+@keyframes corEnche{from{transform:translateY(30.5px)}to{transform:translateY(.5px)}}
+@keyframes corEsvazia{from{transform:translateY(.5px)}to{transform:translateY(30.5px)}}
+@keyframes corOnda{from{translate:0 0}to{translate:16px 0}}
+@keyframes corPulo{40%{scale:1.22}}
+@media (prefers-reduced-motion: reduce){
+  .desliza-pill,.ima,.vira-prog,.balao,.coracao .cor-liq,.adm-busca.busca-abre,.lj-busca.busca-abre{transition:none!important}
+  .dropdown-menu.show,.dropdown-menu.show>*,img.revelado,.coracao,.coracao *,.segurar.dica{animation:none!important}
+}
+/* Corações (avaliações) no painel e na loja */
+.coracoes{display:inline-flex;gap:2px;color:var(--pri,#c2336a);line-height:0;vertical-align:middle}
+.coracoes .coracao{width:1.15em;height:1.1em}
+.coracoes.pequenos .coracao{width:1em;height:.95em}
+/* Tela Avaliações */
+.av-lista{display:flex;flex-direction:column;gap:12px}
+.av-card{padding:14px 16px}
+.av-topo{display:flex;gap:12px;align-items:flex-start}
+.av-foto{flex:0 0 84px;height:84px;border-radius:12px;overflow:hidden;border:1px solid var(--bd);line-height:0}
+.av-foto img{width:100%;height:100%;object-fit:cover}
+.av-quem{margin-top:4px;font-size:.92rem}
+.av-texto{margin:10px 0 6px;font-size:1rem;color:var(--fg)}
+.av-resposta{background:#fdf3f6;border-radius:12px;padding:8px 12px;font-size:.9rem;margin-bottom:6px}
+.av-acoes{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin-top:8px}
+.av-acoes form{margin:0}
+.av-resp{flex:1 1 260px}.av-resp>summary{list-style:none;display:inline-flex}.av-resp>summary::-webkit-details-marker{display:none}
+.av-vazio{width:56px;height:52px;color:var(--pri)}
+@media (max-width:575.98px){.av-foto{flex-basis:64px;height:64px}.av-acoes .ms-auto{margin-left:0!important}}
+.revelando{animation:revelarBloco .45s cubic-bezier(.2,.7,.2,1)}@keyframes revelarBloco{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion: reduce){.revelando{animation:none}}
+.btn-group.desliza-pronto .desliza-pill{background:var(--pri,#c2336a);border-radius:var(--bs-border-radius,.375rem);box-shadow:0 4px 14px rgba(194,51,106,.25)}.btn-group.desliza-pronto>.btn{background-color:transparent!important;transition:color .25s}.btn-group.desliza-pronto>.btn.active{color:#fff}

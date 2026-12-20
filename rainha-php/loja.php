@@ -76,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($criarConta) {
         $senhaNova = (string)($_POST['senha'] ?? '');
         if ($m = conta_validar($nome, $telefone, $email, $endereco, $senhaNova)) $resp(false, $m);
+        if (post('aceite') !== '1') $resp(false, 'Para salvar seus dados numa conta, leia e aceite a Política de privacidade (ou desmarque “Salvar meus dados”).');
         if (post('lembrar') !== '1' && post('lembrar') !== '0') $_POST['lembrar'] = '1';
     }
     $d = DateTime::createFromFormat('Y-m-d', $data);
@@ -169,7 +170,10 @@ $online = $cfgPixP['pronto'] || $cfgCartP['pronto'];
 $formasTxt = $cfgPixP['pronto'] && $cfgCartP['pronto'] ? 'com Pix ou cartão' : ($cfgPixP['pronto'] ? 'com Pix' : 'com cartão');
 try { $contasOn = $ativa && contas_ligadas($pdo); $contaAtual = $contasOn ? conta_atual($pdo) : null; } catch (Throwable) { $contasOn = false; $contaAtual = null; }
 require_once __DIR__ . '/includes/provas.php';
+require_once __DIR__ . '/includes/avaliacoes.php';
 $fotosExtra = $ativa ? produto_fotos_todas($pdo) : [];
+$avalProd = $ativa ? aval_por_produto($pdo) : [];
+$amaram = $ativa ? aval_recentes($pdo, 6) : [];
 $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'contas' => $contasOn, 'conta' => $contaAtual ? conta_publica($contaAtual) : null,
   'pix' => ['ativo' => (bool)$cfgPixP['pronto'], 'obrigatorio' => (bool)$cfgPixP['obrigatorio'], 'minimo' => PIX_MINIMO],
   'cartao' => ['ativo' => (bool)$cfgCartP['pronto'], 'minimo' => CARTAO_MINIMO, 'parcelas' => (int)($cfgCartP['parcelas'] ?? 1), 'acrescimo' => (float)($cfgCartP['acrescimo'] ?? 0), 'debito' => (bool)($cfgCartP['debito'] ?? false)],
@@ -180,6 +184,7 @@ $dados = ['csrf' => csrf(), 'maxItens' => LOJA_MAX_ITENS, 'contas' => $contasOn,
     'foto' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=1&v=' . substr($p['foto'], 0, 8) : null,        // 640 px (vitrine, carrinho)
     'fotoG' => $p['foto'] ? 'loja_foto.php?p=' . (int)$p['id'] . '&g=2&v=' . substr($p['foto'], 0, 8) : null,      // 1200 px (detalhe)
     'credito' => $p['foto'] ? (string)($p['foto_credito'] ?? '') : '',
+    'aval' => $avalProd[(int)$p['id']] ?? null,
 ], $produtos)];
 $zapLoja = loja_whatsapp($pdo);
 try { $infoLoja = loja_info($pdo); } catch (Throwable) { $infoLoja = ['endereco' => '', 'horario' => '', 'instagram' => '', 'prazo' => '']; }
@@ -223,6 +228,7 @@ loja_cabecalho($ativa ? 'loja' : '');
       <button class="lj-chip ativo" type="button" data-cat="todos">Todos</button>
       <?php foreach ($cats as $cslug => $cnome): ?><button class="lj-chip" type="button" data-cat="<?= e($cslug) ?>"><?= e($cnome) ?></button><?php endforeach; ?>
       <button class="lj-chip" type="button" data-cat="sob-medida">Algo sob medida</button>
+      <button class="lj-chip" type="button" data-cat="favoritos" id="chipFav" hidden><?= coracao_svg(1) ?> Favoritos <span id="favN"></span></button>
     </div>
     <?php endif; ?>
     <div class="lj-grade" id="vitrine">
@@ -233,8 +239,10 @@ loja_cabecalho($ativa ? 'loja' : '');
             <?php else: ?><span class="lj-sem-foto"><i class="bi bi-gift" aria-hidden="true"></i></span><?php endif; ?>
             <?php if ($pl['de']): ?><span class="lj-oferta">-<?= (int)round(100 - $pl['preco'] / $pl['de'] * 100) ?>%</span><?php endif; ?>
           </button>
+          <button type="button" class="lj-fav" data-fav="<?= (int)$p['id'] ?>" aria-pressed="false" aria-label="Favoritar <?= e($p['nome']) ?>"><?= coracao_svg(0) ?></button>
           <div class="lj-corpo">
             <h3 class="lj-nome"><button type="button" class="lj-nome-btn" data-detalhe="<?= (int)$p['id'] ?>"><?= e($p['nome']) ?></button></h3>
+            <?php if (!empty($avalProd[(int)$p['id']])): $av = $avalProd[(int)$p['id']]; ?><button type="button" class="lj-aval-media btn btn-link p-0 text-decoration-none" data-detalhe="<?= (int)$p['id'] ?>" data-ir-aval aria-label="<?= e(str_replace('.', ',', (string)$av['media'])) ?> de 5 corações, <?= $av['n'] ?> avaliação(ões). Ver avaliações"><?= coracoes_html((float)$av['media'], 'pequenos') ?><span><?= e(str_replace('.', ',', (string)$av['media'])) ?> (<?= $av['n'] ?>)</span></button><?php endif; ?>
             <?php if ($p['descricao']): ?><p class="lj-desc"><?= e($p['descricao']) ?></p><?php endif; ?>
             <div class="lj-mini-chips"><?php if ($cn !== ''): ?><span class="lj-mini-chip"><?= e($cn) ?></span><?php endif; ?><span class="lj-mini-chip">Personalizado</span><?php if ($pl['de']): ?><span class="lj-mini-chip">Promoção</span><?php endif; ?></div>
             <div class="lj-preco"><?php if ($pl['preco'] > 0): ?><small>valor da unidade</small><?php if ($pl['de']): ?><s class="lj-de"><?= brl($pl['de']) ?></s><?php endif; ?><?= brl($pl['preco']) ?><?php else: ?>Sob consulta<?php endif; ?></div>
@@ -255,6 +263,22 @@ loja_cabecalho($ativa ? 'loja' : '');
     <div class="lj-vazio" id="semResultado" hidden><div class="icone">🔍</div><h3>Nenhum produto encontrado</h3><p class="mb-3">Tente outra palavra, ou conte a sua ideia em “Algo sob medida”.</p><button type="button" class="btn btn-primary" data-produto="0">Descrever meu pedido</button></div>
     <?php if (!$produtos): ?><p class="text-secondary mt-3">Ainda não há produtos publicados. Você pode descrever o que deseja em “Algo sob medida”.</p><?php endif; ?>
   </section>
+
+  <?php if ($amaram): ?>
+  <section class="lj-secao" aria-labelledby="hAmaram">
+    <div class="lj-secao-cab"><h2 id="hAmaram">Quem comprou, amou <?= coracao_svg(1) ?></h2><span class="lj-contagem">Avaliações de clientes que compraram</span></div>
+    <div class="lj-amaram">
+      <?php foreach ($amaram as $a): ?>
+      <article class="lj-aval">
+        <?php if ($a['foto']): ?><a class="lj-aval-foto" href="<?= e($a['fotoG']) ?>" target="_blank" rel="noopener" aria-label="Ver a foto de <?= e($a['nome']) ?> maior"><img src="<?= e($a['foto']) ?>" alt="Foto enviada por <?= e($a['nome']) ?>" loading="lazy"></a><?php endif; ?>
+        <div class="lj-aval-cab"><?= coracoes_html((float)$a['nota'], 'pequenos') ?><span class="lj-aval-verif"><i class="bi bi-patch-check-fill" aria-hidden="true"></i> Compra verificada</span></div>
+        <?php if ($a['texto'] !== ''): ?><p>“<?= e($a['texto']) ?>”</p><?php endif; ?>
+        <small class="mt-2"><b><?= e($a['nome']) ?></b><?= $a['produto'] !== '' ? ' · ' . e($a['produto']) : '' ?></small>
+      </article>
+      <?php endforeach; ?>
+    </div>
+  </section>
+  <?php endif; ?>
 
   <section class="lj-secao" aria-labelledby="hDuvida">
     <div class="lj-secao-cab"><h2 id="hDuvida">Antes de pedir, tire a dúvida</h2></div>
@@ -279,11 +303,13 @@ loja_cabecalho($ativa ? 'loja' : '');
               <div class="small mb-2" id="dtPromo" hidden></div>
               <p class="mb-2" id="dtDesc"></p>
               <div class="lj-det-texto" id="dtDetalhes" hidden></div>
+              <button type="button" class="lj-fav lj-fav-det mt-2" id="dtFav" aria-pressed="false"><?= coracao_svg(0) ?> <span>Favoritar</span></button>
               <ul class="lj-det-pontos list-unstyled small text-secondary mt-3 mb-0">
                 <li><i class="bi bi-brush" aria-hidden="true"></i> Personalizado do seu jeito: nome, tema, frase ou a sua própria arte.</li>
                 <li><i class="bi bi-cash-coin" aria-hidden="true"></i> <?= $online ? 'Pague na hora ' . $formasTxt . ' ou combine o pagamento depois.' : 'Você não paga nada agora. Confirmamos o valor e combinamos o pagamento depois.' ?></li>
               </ul>
             </div>
+            <div class="col-12" id="dtAval" hidden><h4 class="fs-5 fw-bold mt-2 mb-2" id="dtAvalT">Avaliações</h4><div class="lj-aval-lista" id="dtAvalLista"></div></div>
           </div>
         </div>
         <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Voltar</button><button type="button" class="btn btn-primary" id="dtEscolher"><i class="bi bi-plus-lg" aria-hidden="true"></i> Escolher e personalizar</button></div>
@@ -376,6 +402,7 @@ loja_cabecalho($ativa ? 'loja' : '');
                 <label class="form-label small mb-1" for="fSenha">Crie uma senha <span class="text-secondary">(pelo menos <?= CONTA_SENHA_MIN ?> caracteres)</span></label>
                 <input class="form-control" id="fSenha" name="senha" type="password" minlength="<?= CONTA_SENHA_MIN ?>" maxlength="72" autocomplete="new-password">
                 <div class="form-text">Da próxima vez é só entrar com seu e-mail ou telefone e a senha. Usamos seus dados só para pedidos e contato sobre eles.</div>
+                <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="fAceite" name="aceite" value="1"><label class="form-check-label" for="fAceite">Li e aceito a <a href="privacidade.php" target="_blank" rel="noopener">Política de privacidade</a></label></div>
               </div>
             </div>
             <fieldset class="mb-3" id="grpPgto" hidden>
@@ -472,9 +499,10 @@ loja_cabecalho($ativa ? 'loja' : '');
                 <div class="mb-3"><label class="form-label" for="ncEnd">Endereço para entrega <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="ncEnd" name="endereco" rows="2" maxlength="400" autocomplete="street-address"></textarea></div>
                 <div class="mb-3"><label class="form-label" for="ncSenha">Crie uma senha <span class="text-secondary fw-normal">(pelo menos <?= CONTA_SENHA_MIN ?> caracteres)</span></label><input class="form-control" id="ncSenha" name="senha" type="password" minlength="<?= CONTA_SENHA_MIN ?>" maxlength="72" autocomplete="new-password" required></div>
                 <input type="hidden" name="lembrar" value="1">
+                <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="ncAceite" name="aceite" value="1" required><label class="form-check-label" for="ncAceite">Li e aceito a <a href="privacidade.php" target="_blank" rel="noopener">Política de privacidade</a></label></div>
                 <div class="lj-armadilha" aria-hidden="true"><label>Não preencha este campo <input name="empresa" tabindex="-1" autocomplete="off"></label></div>
                 <button class="btn btn-primary w-100" id="ncBtn">Criar minha conta</button>
-                <div class="form-text mt-2">Usamos seus dados só para pedidos e contato sobre eles. Você pode excluir a conta quando quiser.</div>
+                <div class="form-text mt-2">Usamos seus dados só para pedidos e contato sobre eles. Você pode excluir a conta quando quiser. <a href="privacidade.php" target="_blank" rel="noopener">Saiba mais</a>.</div>
               </form>
             </div>
           </div>
@@ -490,7 +518,6 @@ loja_cabecalho($ativa ? 'loja' : '');
 </main>
 <?php loja_rodape($ativa ? 'loja' : ''); ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="assets/zona.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '1') ?>"></script>
 <?php if ($ativa): ?><script src="assets/loja.js?v=<?= e(is_file(__DIR__ . '/VERSION') ? trim((string)file_get_contents(__DIR__ . '/VERSION')) : '1') ?>"></script><?php endif; ?>
 </body>
 </html>

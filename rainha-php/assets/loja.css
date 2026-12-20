@@ -342,3 +342,58 @@ body.loja :focus-visible{outline:3px solid rgba(194,51,106,.45)!important;outlin
 .up-item img{width:38px;height:38px;border-radius:8px;object-fit:cover;flex:0 0 38px;border:1px solid #eee}
 .up-item i{font-size:1.2rem;color:var(--pri,#c2185b)}
 .up-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Política de privacidade */
+.lj-privacidade h2{font-size:1.15rem;font-weight:800;color:var(--marinho);margin-bottom:.6rem}
+.lj-privacidade section{scroll-margin-top:90px}
+.lj-priv-indice ol{margin:.5rem 0 0;padding-left:1.2rem;columns:2;column-gap:28px}
+.lj-priv-indice li{margin:3px 0}
+.lj-priv-tabela{display:grid;border:1px solid var(--linha);border-radius:14px;overflow:hidden}
+.lj-priv-tabela>div{display:grid;grid-template-columns:1fr 1.6fr 1.6fr;gap:12px;padding:11px 14px;border-top:1px solid var(--linha);font-size:.92rem}
+.lj-priv-tabela>div:first-child{border-top:0}
+.lj-priv-tabela>.cab{background:#fdf3f6;font-weight:800;color:var(--marinho);font-size:.82rem;text-transform:uppercase;letter-spacing:.04em}
+@media (max-width:767.98px){
+  .lj-priv-indice ol{columns:1}
+  .lj-priv-tabela>.cab{display:none}
+  .lj-priv-tabela>div{grid-template-columns:1fr;gap:4px}
+}
+/* Avaliações (acompanhamento e loja) */
+.lj-avaliar h2 .coracao{color:var(--magenta);width:1.25em}
+.lj-aval-item{border-top:1px dashed var(--linha);padding:14px 0}
+.lj-aval-item:first-of-type{border-top:0}
+.lj-aval-item-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.aval-coracoes{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.aval-coracoes label{cursor:pointer;color:var(--magenta);padding:4px;border-radius:12px;line-height:0;transition:transform .2s cubic-bezier(.34,1.56,.64,1)}
+.aval-coracoes label:hover{transform:scale(1.12)}
+.aval-coracoes .coracao{width:40px;height:38px}
+.aval-coracoes input:focus-visible+label{outline:3px solid rgba(194,51,106,.45);outline-offset:2px}
+.aval-rotulo{font-weight:800;color:var(--magenta);margin-left:6px;min-height:1.2em}
+.coracoes{display:inline-flex;gap:2px;color:var(--magenta);line-height:0}
+.coracoes .coracao{width:1.15em;height:1.1em}
+.coracoes.pequenos .coracao{width:1em;height:.95em}
+.btn .btn-cor{color:#fff;width:1.1em;margin-right:2px}.btn .btn-cor .cor-onda{fill:#fff}.btn .btn-cor .cor-fundo{fill:transparent}
+.lj-aval-resposta{background:#fdf3f6;border-radius:12px;padding:8px 12px;margin-top:8px;font-size:.9rem}
+.lj-aval-lista{display:flex;flex-direction:column;gap:12px}
+.lj-aval{border:1px solid var(--linha);border-radius:14px;padding:12px 14px;background:#fff}
+.lj-aval-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between}
+.lj-aval-cab b{color:var(--marinho)}
+.lj-aval-verif{font-size:.75rem;font-weight:800;color:#1f7a4d;background:#e7f6ee;border-radius:999px;padding:2px 9px}
+.lj-aval p{margin:6px 0 0}
+.lj-aval-foto{display:inline-block;margin-top:8px;border:0;padding:0;background:none;border-radius:12px;overflow:hidden;line-height:0}
+.lj-aval-foto img{width:96px;height:96px;object-fit:cover}
+.lj-aval-media{display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--suave);font-weight:700}
+.lj-amaram{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.lj-amaram .lj-aval{display:flex;flex-direction:column}
+.lj-amaram .lj-aval-foto img{width:100%;height:180px}
+.lj-amaram .lj-aval-foto{display:block;margin:0 0 8px}
+.lj-amaram small{color:var(--suave);font-weight:700}
+/* Favoritos (coração líquido) */
+.lj-card{position:relative}
+.lj-fav{position:absolute;top:10px;right:10px;z-index:3;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.92);box-shadow:0 4px 12px rgba(120,50,80,.18);display:flex;align-items:center;justify-content:center;color:var(--magenta);transition:transform .2s cubic-bezier(.34,1.56,.64,1)}
+.lj-fav:hover{transform:scale(1.08)}.lj-fav:active{transform:scale(.92)}
+.lj-fav .coracao{width:24px;height:22px}
+.lj-fav-det{position:static;width:auto;height:auto;border-radius:999px;padding:6px 12px;gap:6px;font-weight:800;font-size:.85rem;box-shadow:none;border:1.5px solid #e8b7cb}
+@media (max-width:767.98px){
+  .lj-amaram{grid-auto-flow:column;grid-auto-columns:82%;grid-template-columns:none;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px;scrollbar-width:thin}
+  .lj-amaram .lj-aval{scroll-snap-align:start}
+  .lj-amaram .lj-aval-foto img{height:150px}
+}

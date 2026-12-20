@@ -8,11 +8,12 @@ require __DIR__ . '/includes/cartao.php';
 require_once __DIR__ . '/includes/provas.php';
 require_once __DIR__ . '/includes/eventos.php';
 require __DIR__ . '/includes/cancelamento.php';
+require_once __DIR__ . '/includes/avaliacoes.php';
 
 $loja = 'Rainha dos Personalizados';
 $numero = (int)($_POST['numero'] ?? $_GET['n'] ?? 0);
 $tel = post('telefone');
-$erro = ''; $okMsg = ''; $cancErro = ''; $cancMsg = ''; $o = null; $itens = []; $px = null; $pixMsg = ''; $pixErro = ''; $pagtos = [];
+$erro = ''; $okMsg = ''; $cancErro = ''; $cancMsg = ''; $avalMsg = ''; $avalErro = ''; $o = null; $itens = []; $px = null; $pixMsg = ''; $pixErro = ''; $pagtos = [];
 try { $conta = contas_ligadas($pdo) ? conta_atual($pdo) : null; } catch (Throwable) { $conta = null; }   // login opcional
 if ($conta && $tel === '') $tel = (string)$conta['telefone'];
 $contaPedidos = []; if ($conta) { try { $contaPedidos = conta_pedidos($pdo, (int)$conta['id'], 8); } catch (Throwable) {} }
@@ -77,10 +78,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || ($conta && $numero > 0)) {
                         $okMsg = $r['arte_status'] === 'Aprovada' ? ($nAp > 1 ? 'Artes aprovadas! Obrigada. Já podemos seguir com a produção.' : 'Arte aprovada! Obrigada. Já podemos seguir com a produção.') : 'Arte aprovada! Falta aprovar as outras artes abaixo.';
                     }
                 }
+                if (post('acao') === 'avaliar') {   // a cliente avalia um item do pedido entregue (corações, comentário e foto opcional)
+                    try {
+                        if ($r['status'] !== 'Entregue') $avalErro = 'Dá para avaliar depois que o pedido for entregue.';
+                        elseif (loja_limite_estourou($pdo, 'avaliar', 12, 60)) $avalErro = 'Muitas avaliações em pouco tempo. Tente de novo mais tarde.';
+                        else {
+                            $ra = aval_salvar($pdo, $r, (int)post('item'), (int)post('nota'), (string)($_POST['texto'] ?? ''), post('autoriza') === '1', $_FILES['foto'] ?? null);
+                            if ($ra['ok']) {
+                                loja_limite_marcar($pdo, 'avaliar'); $avalMsg = $ra['msg'];
+                                evento_registrar($pdo, 'avaliacao', $numero, 'Nova avaliação · ' . (int)post('nota') . ' ♥ · pedido nº ' . $numero, $r['cliente_nome'] . ' · ' . $ra['item'] . ($ra['status'] === 'Privada' ? ' (só para a loja)' : ''));
+                            } else $avalErro = $ra['msg'];
+                        }
+                    } catch (Throwable) { $avalErro = 'Não foi possível enviar a avaliação agora. Tente de novo.'; }
+                }
                 $o = $r;
                 $provasCli = []; try { $provasCli = provas_do_pedido($pdo, $numero, true); } catch (Throwable) {}
                 try { $px = pix_do_pedido($pdo, $numero); } catch (Throwable) { $px = null; }
-                $q = $pdo->prepare('SELECT descricao, quantidade, valor_unit FROM pedido_itens WHERE pedido_id=? ORDER BY id');
+                $q = $pdo->prepare('SELECT id, descricao, quantidade, valor_unit, produto_id FROM pedido_itens WHERE pedido_id=? ORDER BY id');
                 $q->execute([$numero]);
                 $itens = $q->fetchAll();
                 try { $gq = $pdo->prepare('SELECT id, valor, forma, data_pagamento, mp_order FROM pedido_pagamentos WHERE pedido_id = ? ORDER BY id'); $gq->execute([$numero]); $pagtos = $gq->fetchAll(); } catch (Throwable) { $pagtos = []; }
@@ -295,6 +309,40 @@ loja_cabecalho('acompanhar');
     <?php if ($algum3d): ?><div class="form-text mt-2">A visão em 3D é uma simulação para você imaginar o resultado. Pode haver pequenas diferenças no produto final.</div><?php endif; ?>
   </section>
   <?php endif; ?>
+  <?php if ($o['status'] === 'Entregue' && $itens):
+      $avals = aval_do_pedido($pdo, (int)$o['id']); $faltamAv = count(array_filter($itens, fn($i) => !isset($avals[(int)$i['id']]))); ?>
+  <section class="lj-cartao lj-avaliar" id="avaliar" aria-labelledby="hAval">
+    <div class="lj-cartao-cab"><h2 id="hAval"><?= coracao_svg(1) ?> <?= $faltamAv ? 'Avalie sua compra' : 'Sua avaliação' ?></h2></div>
+    <?php if ($avalMsg): ?><div class="alert alert-success py-2" role="status"><?= e($avalMsg) ?></div><?php endif; ?>
+    <?php if ($avalErro): ?><div class="alert alert-danger py-2" role="alert"><?= e($avalErro) ?></div><?php endif; ?>
+    <?php if ($faltamAv): ?><p class="lj-sub">Conta pra gente o que achou! Leva um minutinho e ajuda muito outras clientes a escolher.</p><?php endif; ?>
+    <?php foreach ($itens as $k => $i): $a = $avals[(int)$i['id']] ?? null; $iid = (int)$i['id']; ?>
+    <div class="lj-aval-item">
+      <div class="lj-aval-item-cab"><b><?= (int)$i['quantidade'] ?>× <?= e($i['descricao']) ?></b><?= $a ? coracoes_html((float)$a['nota'], 'pequenos') : '' ?></div>
+      <?php if ($a): ?>
+        <?php if (trim((string)$a['texto']) !== ''): ?><p class="mb-1">“<?= e($a['texto']) ?>”</p><?php endif; ?>
+        <p class="small text-secondary mb-0"><?= ['Publicada' => 'Obrigada! Sua avaliação aparece na loja.', 'Pendente' => 'Obrigada! A loja vai conferir antes de mostrar na loja.', 'Oculta' => 'Obrigada! A loja recebeu a sua avaliação.', 'Privada' => 'Obrigada! Como você escolheu, só a loja vê esta avaliação.'][$a['status']] ?? 'Obrigada pela avaliação!' ?><?= $a['foto'] ? ' (com foto)' : '' ?></p>
+        <?php if (trim((string)$a['resposta']) !== ''): ?><div class="lj-aval-resposta"><b>Resposta da loja:</b> <?= e($a['resposta']) ?></div><?php endif; ?>
+      <?php else: ?>
+      <form method="post" enctype="multipart/form-data" class="lj-aval-form" novalidate>
+        <?= csrf_field() ?><input type="hidden" name="acao" value="avaliar"><input type="hidden" name="numero" value="<?= (int)$o['id'] ?>"><input type="hidden" name="telefone" value="<?= e($tel) ?>"><input type="hidden" name="item" value="<?= $iid ?>">
+        <fieldset class="mb-3"><legend class="form-label mb-1">Quantos corações? <span class="text-danger" aria-hidden="true">*</span></legend>
+          <div class="aval-coracoes" role="radiogroup" aria-label="Nota de 1 a 5 corações">
+            <?php for ($v = 1; $v <= 5; $v++): ?><input class="visually-hidden" type="radio" id="nt<?= $iid ?>_<?= $v ?>" name="nota" value="<?= $v ?>" required><label for="nt<?= $iid ?>_<?= $v ?>" title="<?= $v ?> de 5"><?= coracao_svg(0) ?><span class="visually-hidden"><?= $v ?> <?= $v === 1 ? 'coração' : 'corações' ?></span></label><?php endfor; ?>
+            <span class="aval-rotulo" aria-hidden="true"></span>
+          </div>
+        </fieldset>
+        <div class="mb-3"><label class="form-label" for="tx<?= $iid ?>">O que achou? <span class="text-secondary fw-normal">(opcional)</span></label><textarea class="form-control" id="tx<?= $iid ?>" name="texto" rows="3" maxlength="<?= AVAL_TEXTO_MAX ?>" placeholder="Ex.: ficou linda, chegou no prazo, minha mãe amou!"></textarea></div>
+        <div class="mb-3"><label class="form-label" for="ft<?= $iid ?>">Foto do produto <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="ft<?= $iid ?>" name="foto" type="file" accept="image/jpeg,image/png,image/webp" data-zona-titulo="Arraste a foto aqui"></div>
+        <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="au<?= $iid ?>" name="autoriza" value="1"><label class="form-check-label" for="au<?= $iid ?>">Pode mostrar esta avaliação<?= '' ?> e a foto na loja, com meu primeiro nome. <a href="privacidade.php#quais" target="_blank" rel="noopener">Saiba mais</a></label></div>
+        <button class="btn btn-primary w-100"><?= coracao_svg(1, 'btn-cor') ?> Enviar avaliação</button>
+        <div class="alert alert-danger mt-2 mb-0 py-2 small" role="alert" hidden></div>
+      </form>
+      <?php endif; ?>
+    </div>
+    <?php endforeach; ?>
+  </section>
+  <?php endif; ?>
   <?php endif; ?>
   </div>
   <?php $acompanhando = $o && $o['status'] !== 'Cancelado' && ($o['status'] !== 'Entregue' || round((float)$o['valor'] - (float)$o['pago'], 2) > 0.009 || (isset($stPix) && $stPix === 'Aguardando') || !empty($cartAnalise)); ?>
@@ -475,5 +523,23 @@ document.addEventListener('click', async ev => {
 })();
 </script>
 <?php endif; ?>
+<script>
+// Avaliação: os corações enchem de líquido até a nota escolhida; sem nota, avisa em vez de enviar
+document.querySelectorAll('.aval-coracoes').forEach(g => {
+  const rot = g.querySelector('.aval-rotulo'), nomes = ['', 'Não gostei', 'Poderia ser melhor', 'Gostei', 'Gostei muito', 'Amei!'];
+  const pintar = (v, anim) => g.querySelectorAll('label').forEach((l, i) => {
+    const svg = l.querySelector('svg'), on = i < v;
+    if (svg.classList.contains('cheio') === on) return;
+    svg.classList.toggle('cheio', on);
+    if (anim && window.RainhaCoracaoEncher) setTimeout(() => RainhaCoracaoEncher(svg, on), on ? i * 90 : 0); else svg.style.setProperty('--nivel', on ? 1 : 0);
+  });
+  g.addEventListener('change', e => { const v = +e.target.value; pintar(v, true); rot.textContent = nomes[v] || ''; const al = g.closest('form').querySelector('.alert'); if (al) al.hidden = true; });
+});
+document.querySelectorAll('.lj-aval-form').forEach(f => f.addEventListener('submit', e => {
+  const al = f.querySelector('.alert');
+  if (!f.querySelector('input[name=nota]:checked')) { e.preventDefault(); al.textContent = 'Escolha de 1 a 5 corações.'; al.hidden = false; f.querySelector('input[name=nota]').focus(); }
+  else al.hidden = true;
+}));
+</script>
 </body>
 </html>

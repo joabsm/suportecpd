@@ -144,13 +144,14 @@ document.querySelectorAll('.modal').forEach(m => m.addEventListener('show.bs.mod
         marcarTitulo(j.pagos.length);
       }
       if ((j.eventos || []).length) {   // feitos pela cliente: cancelou, pediu cancelamento, aprovou arte
-        const canc = j.eventos.filter(x => x.tipo !== 'arte'), arte = j.eventos.filter(x => x.tipo === 'arte');
+        const bom = x => x.tipo === 'arte' || x.tipo === 'avaliacao';
+        const canc = j.eventos.filter(x => !bom(x)), arte = j.eventos.filter(bom);
         let somC = false, somA = false;
         if (canc.length && c.cancel) somC = tocar('alerta');
         if (arte.length && c.arte) { if (somC) { setTimeout(() => tocar('aprovado'), 1300); somA = true; } else somA = tocar('aprovado'); }
         j.eventos.forEach(x => {
-          const ehArte = x.tipo === 'arte', querSom = ehArte ? c.arte : c.cancel, tocou = ehArte ? somA : somC;
-          aviso(ehArte ? 'patch-check' : (x.tipo === 'cancelado' ? 'x-octagon' : 'exclamation-octagon'), ehArte ? 'pago' : 'perigo', x.titulo, x.texto, x.href, querSom && !tocou);
+          const ehArte = bom(x), querSom = ehArte ? c.arte : c.cancel, tocou = ehArte ? somA : somC;
+          aviso(x.tipo === 'avaliacao' ? 'heart-fill' : (ehArte ? 'patch-check' : (x.tipo === 'cancelado' ? 'x-octagon' : 'exclamation-octagon')), ehArte ? 'pago' : 'perigo', x.titulo, x.texto, x.href, querSom && !tocou);
           notificar(x.titulo, x.texto, x.href);
         });
         marcarTitulo(j.eventos.length); if (canc.length) sino(j.avisos);

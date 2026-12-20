@@ -31,6 +31,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         config_set($pdo, 'loja_instagram', mb_substr(trim(post('instagram')), 0, 80));
         config_set($pdo, 'loja_prazo', mb_substr(trim(post('prazo')), 0, 120));
         flash(post('ativa') === '1' ? 'Loja ligada: o link já funciona para os clientes.' : 'Loja desligada: os clientes não conseguem mais fazer pedidos.'); go('catalogo.php#aba-loja');
+    } elseif (post('acao') === 'privacidade') {   // dados da página pública de política de privacidade (LGPD)
+        $em = mb_strtolower(trim(post('priv_email')));
+        if ($em !== '' && !filter_var($em, FILTER_VALIDATE_EMAIL)) { flash('O e-mail de contato parece incompleto.', 'danger'); go('catalogo.php#privacidade'); }
+        config_set($pdo, 'loja_razao', mb_substr(trim(post('razao')), 0, 120));
+        config_set($pdo, 'loja_doc', mb_substr(trim(post('doc')), 0, 30));
+        config_set($pdo, 'loja_priv_email', $em);
+        config_set($pdo, 'loja_priv_extra', mb_substr(trim(post('priv_extra')), 0, 2000));
+        config_set($pdo, 'loja_priv_data', date('Y-m-d'));
+        flash('Política de privacidade atualizada.'); go('catalogo.php#privacidade');
     } elseif (post('acao') === 'entrega') {
         $ret = post('retirada') === '1'; $del = post('delivery') === '1';
         if (!$ret && !$del) { flash('Deixe pelo menos uma forma de entrega ligada (retirada ou delivery).', 'danger'); go('catalogo.php#entrega'); }
@@ -242,6 +251,21 @@ page_start('Minha loja', 'catalogo');
       <span class="text-secondary">O cliente ativa em “Acompanhar pedido” e recebe o aviso quando você muda o status ou envia a arte.</span>
     <?php else: ?><span class="text-danger">indisponíveis</span> <span class="text-secondary">(o PHP deste servidor precisa das extensões openssl e curl).</span><?php endif; ?></div>
   <div class="form-text" id="copiado" role="status"><?= $lojaAtiva ? '' : 'Enquanto estiver desligada, quem abrir o link verá um aviso de loja fechada.' ?></div>
+</section>
+<section class="cardx mb-3" id="privacidade" aria-labelledby="hPriv">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <h2 class="fs-5 fw-bold mb-0" id="hPriv"><i class="bi bi-shield-lock" aria-hidden="true"></i> Política de privacidade (LGPD)</h2>
+    <a class="btn btn-outline-primary btn-sm" href="privacidade.php" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Ver a página</a>
+  </div>
+  <p class="small text-secondary">A loja mostra uma página explicando quais dados guarda, para quê e como a cliente pede para ver, corrigir ou apagar. O texto já vem pronto com o que o sistema faz; preencha quem é a responsável e o contato. <b>Vale uma leitura com o contador ou um advogado.</b></p>
+  <form method="post" class="row g-3"><?= csrf_field() ?><input type="hidden" name="acao" value="privacidade">
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="prRazao">Nome da empresa ou da responsável</label><input class="form-control" id="prRazao" name="razao" maxlength="120" placeholder="Rainha dos Personalizados (Maria da Silva)" value="<?= e(config_get($pdo, 'loja_razao')) ?>"></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="prDoc">CNPJ <span class="text-secondary fw-normal">(opcional)</span></label><input class="form-control" id="prDoc" name="doc" maxlength="30" inputmode="numeric" placeholder="00.000.000/0001-00" value="<?= e(config_get($pdo, 'loja_doc')) ?>"></div>
+    <div class="col-12 col-md-6"><label class="form-label mb-1" for="prEmail">E-mail para pedidos sobre dados <span class="text-secondary fw-normal">(opcional: sem ele, vale o WhatsApp da loja)</span></label><input class="form-control" id="prEmail" name="priv_email" type="email" maxlength="120" value="<?= e(config_get($pdo, 'loja_priv_email')) ?>"></div>
+    <div class="col-12"><label class="form-label mb-1" for="prExtra">Texto a mais <span class="text-secondary fw-normal">(opcional, aparece no fim da página)</span></label><textarea class="form-control" id="prExtra" name="priv_extra" rows="3" maxlength="2000"><?= e(config_get($pdo, 'loja_priv_extra')) ?></textarea></div>
+    <div class="col-12 d-flex flex-wrap align-items-center gap-2"><button class="btn btn-primary"><i class="bi bi-check-lg" aria-hidden="true"></i> Salvar</button>
+      <span class="small text-secondary"><?= config_get($pdo, 'loja_priv_data') ? 'Atualizada em ' . dt(config_get($pdo, 'loja_priv_data')) . '.' : 'A data de atualização muda quando você salva.' ?></span></div>
+  </form>
 </section>
 
 </div>
